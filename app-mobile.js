@@ -343,6 +343,47 @@ function mergeRows(current, changed, removedIds, { order, activeOnly }) {
   removedIds.forEach((id) => byId.delete(id));
   return [...byId.values()].filter((row) => !activeOnly || row.active !== false).sort(compareByOrder(order));
 }
+// Mobile networks drop requests often ("Failed to fetch"). Retry network-level failures with a timeout.
+// Only safe requests are retried: GETs and auth calls. Writes are never repeated.
+async function netFetch(url, options = {}, { retries = 2, timeout = 20000 } = {}) {
+  // If the direct Supabase address is unreachable, retry through the proxy (when configured) and remember it.
+  const direct = (cfg.supabaseUrl || '').replace(/\/$/, ''),
+    // On a Vercel deployment the proxy is the same site at /sb (see vercel.json); elsewhere use config.js.
+    proxy = (
+      cfg.supabaseProxyUrl ||
+      (/\.vercel\.app$/.test(location.hostname) ? location.origin + '/sb' : '')
+    ).replace(/\/$/, '');
+  let useProxy = false;
+  try {
+    useProxy = Boolean(proxy) && localStorage.getItem('mi_use_proxy') === '1';
+  } catch {}
+  for (let attempt = 0; ; attempt++) {
+    const target = useProxy && url.startsWith(direct) ? proxy + url.slice(direct.length) : url,
+      controller = new AbortController(),
+      timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(target, { ...options, signal: controller.signal });
+      try {
+        if (proxy && target !== url) localStorage.setItem('mi_use_proxy', '1');
+      } catch {}
+      return response;
+    } catch (err) {
+      if (attempt >= retries) {
+        const e = new Error(
+          navigator.onLine === false
+            ? 'No internet connection. Please check your data or Wi-Fi and try again.'
+            : 'Could not reach the server. Your connection may be weak or blocked. Please try again, or switch between Wi-Fi and mobile data.',
+        );
+        e.network = true;
+        throw e;
+      }
+      if (proxy && url.startsWith(direct)) useProxy = !useProxy;
+      await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
 class Store {
   constructor() {
     this.base = (cfg.supabaseUrl || '').replace(/\/$/, '');
@@ -358,10 +399,12 @@ class Store {
   }
   async send(path, options = {}, retried = false) {
     await this.ensureFreshSession();
-    const response = await fetch(`${this.base}${path}`, {
-      ...options,
-      headers: this.headers(options.headers),
-    });
+    const isRead = !options.method || options.method === 'GET';
+    const response = await netFetch(
+      `${this.base}${path}`,
+      { ...options, headers: this.headers(options.headers) },
+      { retries: isRead ? 2 : 0 },
+    );
     if (response.status === 401 && !retried && state.refreshToken && (await this.refreshSession()))
       return this.send(path, options, true);
     if (response.status === 401) {
@@ -426,7 +469,7 @@ class Store {
     if (!this.refreshing)
       this.refreshing = (async () => {
         try {
-          const response = await fetch(`${this.base}/auth/v1/token?grant_type=refresh_token`, {
+          const response = await netFetch(`${this.base}/auth/v1/token?grant_type=refresh_token`, {
             method: 'POST',
             headers: { apikey: this.key, 'Content-Type': 'application/json' },
             body: JSON.stringify({ refresh_token: state.refreshToken }),
@@ -443,12 +486,12 @@ class Store {
     return this.refreshing;
   }
   async signIn(email, password) {
-    const response = await fetch(`${this.base}/auth/v1/token?grant_type=password`, {
+    const response = await netFetch(`${this.base}/auth/v1/token?grant_type=password`, {
         method: 'POST',
         headers: { apikey: this.key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: String(email).trim(), password }),
       }),
-      data = await response.json();
+      data = await response.json().catch(() => ({}));
     if (!response.ok)
       throw new Error(data.error_description || data.msg || 'Email or password is incorrect.');
     this.applySession(data);
