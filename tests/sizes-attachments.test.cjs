@@ -72,3 +72,20 @@ test('a PDF is not made while an attached photo is missing', async (t) => {
   assert.equal(made, 1);
   assert.match(h.d.querySelector('#detailBody img[data-attachment]').src, /^data:image/);
 });
+test('attachments go to R2 when the Worker address is set, and older Supabase files still open', async (t) => {
+  const h = setup(t), calls = [];
+  h.w.calls = calls;
+  h.run("store.send=async(path,o={})=>{calls.push([o.method||'GET',path]);return{blob:async()=>'file'}}");
+  const file = "{path:'b/1.jpg'}", blob = "{type:'image/jpeg'}";
+  assert.equal(await h.run(`store.uploadAttachment('b/1.jpg',${blob})`), 'supabase');
+  h.run("cfg.attachmentsUrl='https://files.example.workers.dev/'");
+  assert.equal(await h.run(`store.uploadAttachment('b/1.jpg',${blob})`), 'r2');
+  await h.run(`store.downloadAttachment({...${file},store:'r2'})`);
+  await h.run(`store.downloadAttachment(${file})`);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    ['POST', '/storage/v1/object/job-attachments/b/1.jpg'],
+    ['PUT', 'https://files.example.workers.dev/b/1.jpg'],
+    ['GET', 'https://files.example.workers.dev/b/1.jpg'],
+    ['GET', '/storage/v1/object/authenticated/job-attachments/b/1.jpg'],
+  ]);
+});

@@ -409,7 +409,7 @@ class Store {
     await this.ensureFreshSession();
     const isRead = !options.method || options.method === 'GET';
     const response = await netFetch(
-      `${this.base}${path}`,
+      /^https?:/.test(path) ? path : `${this.base}${path}`,
       { ...options, headers: this.headers(options.headers) },
       { retries: isRead ? 2 : 0, timeout: options.timeout || 20000 },
     );
@@ -679,18 +679,25 @@ class Store {
     });
     if (!removed?.length) throw new Error('Only the business owner can delete this record.');
   }
+  // New files go to Cloudflare R2 when config.js has the Worker address, otherwise to Supabase.
+  // Returns where the file was saved, which is kept with the quote or order.
   async uploadAttachment(path, blob) {
-    await this.send(`/storage/v1/object/${ATTACHMENT_BUCKET}/${path}`, {
-      method: 'POST',
+    const worker = attachmentsWorker();
+    await this.send(worker ? `${worker}/${path}` : `/storage/v1/object/${ATTACHMENT_BUCKET}/${path}`, {
+      method: worker ? 'PUT' : 'POST',
       headers: { 'Content-Type': blob.type },
       body: blob,
       timeout: 90000,
     });
+    return worker ? 'r2' : 'supabase';
   }
-  async downloadAttachment(path) {
-    const response = await this.send(`/storage/v1/object/authenticated/${ATTACHMENT_BUCKET}/${path}`, {
-      timeout: 60000,
-    });
+  async downloadAttachment(file) {
+    const response = await this.send(
+      file.store === 'r2'
+        ? `${attachmentsWorker()}/${file.path}`
+        : `/storage/v1/object/authenticated/${ATTACHMENT_BUCKET}/${file.path}`,
+      { timeout: 60000 },
+    );
     return response.blob();
   }
   async rpc(name, payload) {
@@ -1738,6 +1745,7 @@ const ATTACHMENT_BUCKET = 'job-attachments',
   ATTACHMENT_LIMIT = 6,
   PDF_FILE_LIMIT = 10 * 1024 * 1024,
   PHOTO_MAX_SIDE = 1600;
+const attachmentsWorker = () => (cfg.attachmentsUrl || '').replace(/\/$/, '');
 const extrasReady = () => {
   const rows = [...state.projects, ...state.walkInOrders];
   return !cloud || !rows.length || rows.some((row) => 'attachments' in row);
@@ -1881,11 +1889,11 @@ async function addAttachments(kind, files) {
 async function saveAttachments(kind) {
   const saved = [];
   for (const file of attachmentDrafts[kind]) {
-    if (file.blob && cloud) await store.uploadAttachment(file.path, file.blob);
+    if (file.blob && cloud) file.store = await store.uploadAttachment(file.path, file.blob);
     file.blob = null; // a second try after a failed save does not upload it again
     if (file.data) attachmentData.set(file.path, file.data);
     const { path, name, type, width, height } = file;
-    saved.push({ path, name, type, width, height, ...(cloud ? {} : { data: file.data }) });
+    saved.push({ path, name, type, width, height, ...(file.store ? { store: file.store } : {}), ...(cloud ? {} : { data: file.data }) });
   }
   return saved;
 }
@@ -1904,7 +1912,7 @@ function attachmentsBlock(files) {
 }
 async function attachmentUrl(file) {
   if (!attachmentData.has(file.path))
-    attachmentData.set(file.path, file.data || (await readAsDataUrl(await store.downloadAttachment(file.path))));
+    attachmentData.set(file.path, file.data || (await readAsDataUrl(await store.downloadAttachment(file))));
   return attachmentData.get(file.path);
 }
 // Fills in the photos of the open document. A PDF waits for this, so no photo is ever missing from it.
@@ -1933,7 +1941,7 @@ async function openAttachment(button) {
   const file = state.detail?.files?.[Number(button.dataset.openAttachment)];
   if (!file) return;
   await working('Opening attachment…', null, async () => {
-    const blob = file.data ? await (await fetch(file.data)).blob() : await store.downloadAttachment(file.path);
+    const blob = file.data ? await (await fetch(file.data)).blob() : await store.downloadAttachment(file);
     downloadPdfBlob(blob, file.name);
   });
 }
