@@ -689,7 +689,7 @@ let isSaving = false,
   activeSheetSnapshot = null;
 async function working(label, button, action) {
   const overlay = $('#processing'),
-    old = button?.textContent;
+    old = button ? [...button.childNodes] : [];
   if (button) {
     button.disabled = true;
     button.classList.add('processing');
@@ -709,7 +709,7 @@ async function working(label, button, action) {
     if (button) {
       button.disabled = false;
       button.classList.remove('processing');
-      button.textContent = old;
+      button.replaceChildren(...old); // keeps the icon, not only the words
     }
   }
 }
@@ -2952,40 +2952,79 @@ async function downloadCurrent(button) {
     node.classList.remove('pdf-exporting');
   }
 }
+// Phones only open the share menu within a few seconds of a tap, and a long PDF can take
+// longer than that to prepare. When the tap has run out, ask for one more tap: the PDF is
+// already made by then, so the share menu opens at once.
+async function sharePdfBlob({ blob, filename, title, text, shared, downloaded }) {
+  const file = new File([blob], filename, { type: 'application/pdf' }),
+    canShare = Boolean(navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))),
+    send = async () => {
+      if (canShare) {
+        try {
+          await navigator.share({ files: [file], title, text });
+          toast(shared);
+        } catch (error) {
+          if (error.name !== 'AbortError') throw error;
+        }
+        return;
+      }
+      downloadPdfBlob(blob, filename);
+      window.open(
+        `https://wa.me/?text=${encodeURIComponent(tr('Please attach the downloaded ' + filename))}`,
+        '_blank',
+        'noopener',
+      );
+      toast(downloaded);
+    };
+  if (navigator.userActivation?.isActive === false) return askToShare(send);
+  try {
+    await send();
+  } catch (error) {
+    if (error.name !== 'NotAllowedError') throw error;
+    askToShare(send);
+  }
+}
+function askToShare(send) {
+  $('#shareReadyDialog')?.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = 'shareReadyDialog';
+  dialog.className = 'pwa-dialog';
+  dialog.setAttribute('aria-labelledby', 'shareReadyTitle');
+  dialog.innerHTML =
+    '<h2 id="shareReadyTitle">Your PDF is ready</h2><p>Tap below to send it.</p>' +
+    '<button type="button" class="button whatsapp-button" data-share-ready><img src="assets/whatsapp.svg" width="18" height="18" alt="">Share on WhatsApp</button>' +
+    '<button type="button" class="button secondary" data-share-cancel>Cancel</button>';
+  dialog.addEventListener('close', () => dialog.remove());
+  $('[data-share-cancel]', dialog).addEventListener('click', () => dialog.close());
+  $('[data-share-ready]', dialog).addEventListener('click', () => {
+    // Nothing may be awaited before send(): the share must start inside this tap.
+    send().catch((error) => toast(error.message));
+    dialog.close();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+}
 async function shareCurrent(button) {
   const node = $('#detailBody .pdf-document');
   if (!node) return;
   if (typeof html2pdf === 'undefined')
     throw new Error('PDF sharing is unavailable. Refresh with an internet connection.');
+  const filename = detailPdfName(),
+    title = state.detail?.documentName || tr('Mughal Interior document');
   node.classList.add('pdf-exporting');
   try {
     await working('Preparing PDF for WhatsApp…', button, async () => {
       const worker = html2pdf().set(detailPdfOptions()).from(window.MughalI18n ? window.MughalI18n.pdfSource(node) : node);
       if (typeof worker.outputPdf !== 'function')
         throw new Error('PDF sharing is not supported by this browser.');
-      const blob = await worker.outputPdf('blob'),
-        file = new File([blob], detailPdfName(), { type: 'application/pdf' }),
-        shareData = {
-          files: [file],
-          title: state.detail?.documentName || tr('Mughal Interior document'),
-          text: tr('Mughal Interior and Decor document'),
-        };
-      if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-        try {
-          await navigator.share(shareData);
-          toast('PDF shared.');
-        } catch (error) {
-          if (error.name !== 'AbortError') throw error;
-        }
-      } else {
-        downloadPdfBlob(blob, detailPdfName());
-        window.open(
-          `https://wa.me/?text=${encodeURIComponent(tr('Please attach the downloaded ' + detailPdfName()))}`,
-          '_blank',
-          'noopener',
-        );
-        toast('PDF downloaded. Attach it to your WhatsApp chat.');
-      }
+      await sharePdfBlob({
+        blob: await worker.outputPdf('blob'),
+        filename,
+        title,
+        text: tr('Mughal Interior and Decor document'),
+        shared: 'PDF shared.',
+        downloaded: 'PDF downloaded. Attach it to your WhatsApp chat.',
+      });
     });
   } finally {
     node.classList.remove('pdf-exporting');

@@ -1806,29 +1806,14 @@
         const worker = html2pdf().set(options).from(window.MughalI18n ? window.MughalI18n.pdfSource(node) : node);
         if (typeof worker.outputPdf !== 'function')
           throw new Error('PDF sharing is not supported by this browser.');
-        const blob = await worker.outputPdf('blob'),
-          file = new File([blob], options.filename, { type: 'application/pdf' }),
-          shareData = {
-            files: [file],
-            title: tr(definitions[reportState.type].title),
-            text: tr('Mughal Interior and Decor report'),
-          };
-        if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-          try {
-            await navigator.share(shareData);
-            toast('Report shared.');
-          } catch (error) {
-            if (error.name !== 'AbortError') throw error;
-          }
-        } else {
-          downloadPdfBlob(blob, options.filename);
-          window.open(
-            `https://wa.me/?text=${encodeURIComponent(tr('Please attach the downloaded ' + options.filename))}`,
-            '_blank',
-            'noopener',
-          );
-          toast('Report downloaded. Attach it to your WhatsApp chat.');
-        }
+        await sharePdfBlob({
+          blob: await worker.outputPdf('blob'),
+          filename: options.filename,
+          title: tr(definitions[reportState.type].title),
+          text: tr('Mughal Interior and Decor report'),
+          shared: 'Report shared.',
+          downloaded: 'Report downloaded. Attach it to your WhatsApp chat.',
+        });
       });
     } finally {
       node.remove();
@@ -2019,7 +2004,8 @@
     if (event.target.id === 'reportAllDatesBtn') clearReportDates();
     if (event.target.id === 'reportBackBtn') showHub();
     if (event.target.id === 'reportPdfBtn') downloadPdf(event.target);
-    if (event.target.id === 'reportWhatsappBtn') shareReportPdf(event.target);
+    const whatsapp = event.target.closest('#reportWhatsappBtn'); // the tap may land on its icon
+    if (whatsapp) shareReportPdf(whatsapp).catch(() => {}); // working() already showed the error
     if (event.target.closest('[data-tab="reports"]')) showHub();
   });
   [

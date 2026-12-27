@@ -959,6 +959,8 @@ Returned material | واپس آیا میٹیریل | Wapas aaya material
 Recording partner drawing… | پارٹنر نکاسی درج ہو رہی ہے… | Partner nikasi darj ho rahi hai…
 Report downloaded. Attach it to your WhatsApp chat. | رپورٹ ڈاؤن لوڈ ہو گئی، اسے واٹس ایپ چیٹ میں لگائیں۔ | Report download ho gayi, ise WhatsApp chat mein lagayein.
 Report shared. | رپورٹ بھیج دی گئی۔ | Report bhej di gayi.
+Your PDF is ready | آپ کی پی ڈی ایف تیار ہے | Aap ki PDF tayyar hai
+Tap below to send it. | بھیجنے کے لیے نیچے دبائیں۔ | Bhejne ke liye neeche dabayein.
 Returnable from this job | اس کام سے قابلِ واپسی | Is kaam se qabil-e-wapsi
 Returnable from this order | اس آرڈر سے قابلِ واپسی | Is order se qabil-e-wapsi
 Returnable from this project | اس پراجیکٹ سے قابلِ واپسی | Is project se qabil-e-wapsi
