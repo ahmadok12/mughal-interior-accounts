@@ -86,7 +86,7 @@ test('invalid ranges disable exports and clear stale output',async()=>{
 test('PDF and CSV include identity, date range, references and same closing balance',async()=>{
   const h=setup();h.element('#reportFrom').value='2026-02-01';h.element('#reportTo').value='2026-02-28';h.api.renderCurrent();
   assert.equal(h.api.reportState.csv.at(-1).at(-1),45000);await h.api.downloadPdf({});
-  const output=h.exports[0];assert.equal(output.options.jsPDF.orientation,'portrait');assert.equal(output.options.filename,'project-statement-prj-0001-2026-02-01-2026-02-28.pdf');
+  const output=h.exports[0];assert.equal(output.options.jsPDF.orientation,'portrait');assert.equal(output.options.filename,'sample-customer-project-statement-prj-0001-2026-02-01-2026-02-28.pdf');
   assert.equal(output.node.innerHTML,h.element('#reportContent').innerHTML+vm.runInContext('businessContact()',h.context));assert.equal(output.node.removed,true);
   for(const text of ['Sample Customer','Mughal Interior','PRJ-0001','RCP-0002','mughal-logo.png','Scope deduction'])assert.ok(output.node.innerHTML.includes(text));
 });

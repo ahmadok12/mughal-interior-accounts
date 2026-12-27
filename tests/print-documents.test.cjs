@@ -57,3 +57,34 @@ test('the downloadable order invoice contains the same complete branded preview'
   h.run("viewOrderInvoice('order-1')");await h.run("downloadCurrent(document.querySelector('[data-detail-download]'))");
   contact(exported.node);assert.equal(exported.hadExporting,true);assert.equal(exported.options.jsPDF.orientation,'portrait');assert.equal(exported.node,h.w.document.querySelector('#detailBody .pdf-document'));assert.match(exported.options.filename,/INV-0002|inv-0002/);
 });
+test('project and order invoices show what is still owed, matching the app balances',t=>{
+  const h=setup(t);h.run("state.walkInEntries=[{id:'we-1',walk_in_order_id:'order-1',entry_type:'receipt',amount:1000},{id:'we-2',walk_in_order_id:'order-1',entry_type:'expense',amount:700},{id:'we-3',walk_in_order_id:'other',entry_type:'receipt',amount:9000}];state.payments=state.payments.filter(p=>p.id!=='receipt-3')");
+  const order=documentFor(h,h.order()).querySelector('.document-balance'),project=documentFor(h,h.project()).querySelector('.document-balance');
+  assert.match(order.textContent,/Outstanding balance.*As of/s);assert.match(order.querySelector('dd').textContent,/13,500/);
+  assert.match(project.textContent,/Outstanding balance.*As of/s);assert.match(project.querySelector('strong').textContent,/45,000/);
+  assert.equal(documentFor(h,h.quote()).querySelector('.document-balance'),null);
+});
+test('saved PDFs are named after the customer',async t=>{
+  const h=setup(t),d=h.w.document,name=code=>h.run(`${code};detailPdfName()`);
+  assert.equal(name("viewOrderInvoice('order-1')"),'sample-customer-order-invoice-inv-0002.pdf');
+  assert.equal(name("viewInvoice('invoice-1')"),'sample-customer-invoice-inv-0001.pdf');
+  assert.equal(name("viewQuote('project-1')"),'sample-customer-quote-prj-0001.pdf');
+  assert.equal(name("viewReceipt('receipt-1')"),'sample-customer-payment-rcp-0001.pdf');
+  assert.equal(name("viewOrderReceipt('order-receipt')"),'sample-customer-order-receipt-rcp-0004.pdf');
+  h.run("state.walkInOrders[0].customer_name='عمر وٹو'");assert.equal(name("viewOrderInvoice('order-1')"),'عمر-وٹو-order-invoice-inv-0002.pdf');
+  let file;h.w.html2pdf=()=>({set(o){file=o.filename;return this;},from(){return this;},async save(){}});
+  const save=async()=>{d.querySelector('#reportPdfBtn').click();await new Promise(r=>setImmediate(r));return file;};
+  d.querySelector('[data-open-report="customerStatement"]').click();assert.match(await save(),/^mughal-customerStatement-/);
+  for(const [scope,select,id,expected] of [['orders','#reportOrder','order-1',/^عمر-وٹو-mughal-customerstatement-/],['projects','#reportProject','project-1',/^sample-customer-project-statement-prj-0001-/]]){
+    d.querySelector(`[data-report-scope="${scope}"]`).click();const s=d.querySelector(select);s.value=id;s.dispatchEvent(new h.w.Event('change'));assert.match(await save(),expected);
+  }
+  d.querySelector('[data-open-report="expenses"]').click();assert.match(await save(),/^mughal-expenses-/);
+});
+test('the PDF maker is given only the document, not every hidden screen',t=>{
+  const h=setup(t);
+  h.run("viewOrderInvoice('order-1')");
+  {
+    h.w.document.body.insertAdjacentHTML('beforeend','<div class="html2pdf__overlay"><p id="inside"></p></div>');
+    const skip=h.run('detailPdfOptions().html2canvas.ignoreElements');assert.equal(skip(h.w.document.getElementById('app')),true);assert.equal(skip(h.w.document.querySelector('.html2pdf__overlay')),false);assert.equal(skip(h.w.document.getElementById('inside')),false);assert.equal(skip(h.w.document.body),false);assert.equal(skip(h.w.document.head),false);
+  }
+});

@@ -1740,13 +1740,25 @@
     setScreenHeader('reports', 'Reports');
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
+  // The customer of the one project or order the report is about, if there is only one.
+  function reportCustomer() {
+    const drill = reportState.type === 'jobProfit' ? reportState.drill : null;
+    if (!drill && !scopedReports.has(reportState.type)) return '';
+    const onOrder = drill ? drill.kind === 'order' : reportState.scope === 'orders',
+      onProject = drill ? !onOrder : reportState.scope === 'projects';
+    if (onOrder) return walkInOrder(drill?.id || $('#reportOrder').value)?.customer_name || '';
+    if (onProject) return party(project(drill?.id || $('#reportProject').value)?.party_id)?.name || '';
+    return '';
+  }
   function reportFileName() {
-    const job = statementProject();
-    return job
-      ? `project-statement-${safeName(job.project_number || job.name)}-${$('#reportFrom').value || 'all'}-${$('#reportTo').value || 'dates'}`
-      : singleDateReports.has(reportState.type)
-        ? `mughal-${reportState.type}-as-of-${$('#reportAsOf')?.value || today()}`
-        : `mughal-${reportState.type}-${today()}`;
+    const job = statementProject(),
+      name = job
+        ? `project-statement-${job.project_number || job.name}-${$('#reportFrom').value || 'all'}-${$('#reportTo').value || 'dates'}`
+        : singleDateReports.has(reportState.type)
+          ? `mughal-${reportState.type}-as-of-${$('#reportAsOf')?.value || today()}`
+          : `mughal-${reportState.type}-${today()}`,
+      customer = reportCustomer();
+    return customer ? safeName(withCustomer(customer, name)) : name;
   }
   function reportPdfDocument() {
     const statement = Boolean(statementProject()),
@@ -1766,7 +1778,7 @@
       margin: 8,
       filename: `${reportFileName()}.pdf`,
       image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true },
+      html2canvas: { scale: 2, useCORS: true, logging: false, ignoreElements: pdfSkipsElement },
       jsPDF: { unit: 'mm', format: 'a4', orientation: statement ? 'portrait' : 'landscape' },
       pagebreak: {
         mode: ['css', 'legacy'],

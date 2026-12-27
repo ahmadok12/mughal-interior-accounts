@@ -74,9 +74,17 @@ const shortCode = (prefix, value) =>
 const tr = (text) => (window.MughalI18n ? window.MughalI18n.t(text) : text);
 const safeName = (value) =>
   String(value || 'document')
-    .replace(/[^a-z0-9_-]+/gi, '-')
+    .replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-') // keeps names written in Urdu
     .replace(/^-|-$/g, '')
     .toLowerCase();
+// File names start with the customer, so a saved PDF is easy to find.
+const withCustomer = (customer, name) => [customer?.trim(), name].filter(Boolean).join('-');
+// The PDF maker copies the whole page before drawing. Leave out everything except the document
+// itself: copying every hidden screen and record is what made PDFs slow.
+const pdfSkipsElement = (el) =>
+  el.parentElement === document.body &&
+  !el.classList.contains('html2pdf__overlay') &&
+  !['STYLE', 'LINK'].includes(el.tagName);
 const numberInputValue = (value) => (value == null ? '' : String(value));
 function blankDefaultNumberFields() {
   $$('input[type="number"]:not([readonly])').forEach((input) => {
@@ -2394,9 +2402,11 @@ function viewQuote(id) {
     html: quoteDocument(r),
     actions: `<button class="button secondary block" data-detail-download>Download quote PDF</button>${approved ? '' : `<button class="button primary block" data-approve-quote="${r.id}">Approve quote</button>`}`,
     deletable: !approved,
-    documentName: `quote-${r.project_number}`,
+    documentName: withCustomer(party(r.party_id)?.name, `quote-${r.project_number}`),
   });
 }
+// What the customer still owes on this project or order today, after payments received.
+const balanceLabel = () => `<span>Outstanding balance</span><small>As of ${esc(date(today()))}</small>`;
 function invoiceDocument(r) {
   const job = project(r.project_id);
   if (!job) return '';
@@ -2410,7 +2420,7 @@ function invoiceDocument(r) {
         (change.entry_type === 'scope_decrease' ? -1 : 1) * Number(change.amount),
       ]),
     ];
-  return `<article class="detail-card pdf-document invoice-document project-invoice-document">${projectDocumentHeader('PROJECT INVOICE', r.invoice_number, job, r.invoice_date)}<section class="document-table"><div class="document-table-head"><span>Type</span><span>Project scope</span><span>Amount</span></div>${lines.map(([type, scope, amount]) => `<div class="document-table-row"><span>${esc(type)}</span><span>${esc(scope || '')}</span><strong class="${amount < 0 ? 'negative' : ''}">${amount < 0 ? '− ' : ''}${money(Math.abs(amount))}</strong></div>`).join('')}<div class="document-total"><span>Invoice total</span><strong>${money(metric.revised)}</strong></div></section>${documentFooter(
+  return `<article class="detail-card pdf-document invoice-document project-invoice-document">${projectDocumentHeader('PROJECT INVOICE', r.invoice_number, job, r.invoice_date)}<section class="document-table"><div class="document-table-head"><span>Type</span><span>Project scope</span><span>Amount</span></div>${lines.map(([type, scope, amount]) => `<div class="document-table-row"><span>${esc(type)}</span><span>${esc(scope || '')}</span><strong class="${amount < 0 ? 'negative' : ''}">${amount < 0 ? '− ' : ''}${money(Math.abs(amount))}</strong></div>`).join('')}<div class="document-total"><span>Invoice total</span><strong>${money(metric.revised)}</strong></div><div class="document-total document-balance"><div>${balanceLabel()}</div><strong>${money(projectBalance(job))}</strong></div></section>${documentFooter(
     [
       ['Payment terms', job.payment_terms],
       ['Other details', job.notes],
@@ -2427,7 +2437,7 @@ function viewInvoice(id) {
       html: invoiceDocument(r),
       actions: '<button class="button primary block" data-detail-download>Download invoice PDF</button>',
       editable: false,
-      documentName: `invoice-${r.invoice_number}`,
+      documentName: withCustomer(party(project(r.project_id)?.party_id)?.name, `invoice-${r.invoice_number}`),
     });
 }
 function viewReceipt(id) {
@@ -2453,7 +2463,7 @@ function viewReceipt(id) {
         true,
       ),
       actions: '<button class="button primary block" data-detail-download>Download payment PDF</button>',
-      documentName: `payment-${r.payment_number || r.id}`,
+      documentName: withCustomer(party(r.party_id || job?.party_id)?.name, `payment-${r.payment_number || r.id}`),
     });
 }
 function viewLabourPerson(id) {
@@ -2599,7 +2609,7 @@ function orderInvoiceDocument(order) {
     subtotal =
       order.subtotal ??
       lines.reduce((sum, line) => sum + Number(line.amount ?? Number(line.quantity) * Number(line.rate)), 0);
-  return `<article class="detail-card pdf-document invoice-document order-invoice-document">${businessDocumentHeader('ORDER INVOICE')}<section class="document-meta"><div><small>CUSTOMER</small><b>${esc(order.customer_name)}</b><span>${esc(order.customer_phone || '')}</span></div><div><small>ORDER</small><b>${esc(order.order_number)}</b></div><div><small>DATE</small><b>${esc(date(invoice?.invoice_date || order.order_date))}</b></div><div><small>INVOICE NO.</small><b>${esc(invoice?.invoice_number || order.order_number)}</b></div></section><div class="order-document-table"><table class="order-invoice-table"><thead><tr><th>Item / details</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${lines.map((line) => `<tr><td><b>${esc(line.item_name)}</b><small>${esc(line.details || '')}</small></td><td class="numeric">${qty(line.quantity)}</td><td class="numeric">${money(line.rate)}</td><td class="numeric">${money(line.amount ?? Number(line.quantity) * Number(line.rate))}</td></tr>`).join('')}</tbody></table></div><dl class="order-document-totals"><div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div><div><dt>Discount</dt><dd class="negative">${Number(order.discount) > 0 ? '− ' : ''}${money(order.discount)}</dd></div><div class="invoice-grand-total"><dt>Grand total</dt><dd>${money(order.amount)}</dd></div></dl>${disclaimerFooter()}</article>`;
+  return `<article class="detail-card pdf-document invoice-document order-invoice-document">${businessDocumentHeader('ORDER INVOICE')}<section class="document-meta"><div><small>CUSTOMER</small><b>${esc(order.customer_name)}</b><span>${esc(order.customer_phone || '')}</span></div><div><small>ORDER</small><b>${esc(order.order_number)}</b></div><div><small>DATE</small><b>${esc(date(invoice?.invoice_date || order.order_date))}</b></div><div><small>INVOICE NO.</small><b>${esc(invoice?.invoice_number || order.order_number)}</b></div></section><div class="order-document-table"><table class="order-invoice-table"><thead><tr><th>Item / details</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${lines.map((line) => `<tr><td><b>${esc(line.item_name)}</b><small>${esc(line.details || '')}</small></td><td class="numeric">${qty(line.quantity)}</td><td class="numeric">${money(line.rate)}</td><td class="numeric">${money(line.amount ?? Number(line.quantity) * Number(line.rate))}</td></tr>`).join('')}</tbody></table></div><dl class="order-document-totals"><div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div><div><dt>Discount</dt><dd class="negative">${Number(order.discount) > 0 ? '− ' : ''}${money(order.discount)}</dd></div><div class="invoice-grand-total"><dt>Grand total</dt><dd>${money(order.amount)}</dd></div><div class="document-balance"><dt>${balanceLabel()}</dt><dd>${money(orderDue(order))}</dd></div></dl>${disclaimerFooter()}</article>`;
 }
 function viewOrderInvoice(id) {
   const order = walkInOrder(id),
@@ -2610,7 +2620,7 @@ function viewOrderInvoice(id) {
       kicker: 'ORDER INVOICE',
       html: orderInvoiceDocument(order),
       actions: '<button class="button primary block" data-detail-download>Download invoice PDF</button>',
-      documentName: `order-invoice-${invoice?.invoice_number || order.order_number}`,
+      documentName: withCustomer(order.customer_name, `order-invoice-${invoice?.invoice_number || order.order_number}`),
     });
 }
 function viewOrderReceipt(id) {
@@ -2635,7 +2645,7 @@ function viewOrderReceipt(id) {
         true,
       ),
       actions: '<button class="button primary block" data-detail-download>Download receipt PDF</button>',
-      documentName: `order-receipt-${r.payment_number}`,
+      documentName: withCustomer(order?.customer_name, `order-receipt-${r.payment_number}`),
     });
 }
 function viewOrderExpense(id) {
@@ -2925,7 +2935,7 @@ const detailPdfOptions = () => ({
   margin: [8, 8, 8, 8],
   filename: detailPdfName(),
   image: { type: 'jpeg', quality: 0.98 },
-  html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+  html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false, ignoreElements: pdfSkipsElement },
   jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
   pagebreak: { mode: ['css', 'legacy'] },
 });

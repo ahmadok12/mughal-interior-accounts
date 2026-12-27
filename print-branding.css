@@ -34,6 +34,10 @@
 .order-document-totals dd{margin:0;text-align:right;font-weight:750;font-variant-numeric:tabular-nums}
 .order-document-totals .negative{color:#b33e46}
 .order-document-totals .invoice-grand-total{background:#f0f3ed;border-top:2px solid #29362d;border-bottom:0;font-size:17px}
+/* Project and order invoices: what is still owed, under the total */
+.document-balance{border-top:1px solid #cfd5ce;background:#fbf5e6;color:#5c4513}
+.document-balance>*>span,.document-balance>*>small{display:block}
+.document-balance small{margin-top:2px;font-size:11px;font-weight:500;color:#77684a}
 .report-content>.business-contact{margin-top:14px;border-radius:0 0 14px 14px}
 .report-print-document>.business-contact{margin-top:18px;padding-left:0;padding-right:0}
 .document-header,.document-meta{break-inside:avoid;page-break-inside:avoid}
