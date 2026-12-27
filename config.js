@@ -5,5 +5,5 @@ window.MUGHAL_CONFIG = {
   supabaseProxyUrl: "",
   // Attachments: address of the Cloudflare Worker in cloudflare/attachments-worker.js (saves to R2).
   // While this is empty, attachments are saved in Supabase.
-  attachmentsUrl: ""
+  attachmentsUrl: "https://mughal-attachments.alimughal556.workers.dev"
 };
