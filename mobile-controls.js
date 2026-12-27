@@ -156,7 +156,7 @@
       else if (button.id === 'logoutBtn') name = 'logout';
       else if (
         button.hasAttribute('data-close') ||
-        button.matches('[data-remove-order-line],[data-remove-purchase-line]')
+        button.matches('[data-remove-order-line],[data-remove-purchase-line],[data-remove-size],[data-remove-attachment]')
       )
         name = 'close';
       else if (button.id === 'detailDelete') name = 'trash';
@@ -300,7 +300,7 @@
         button = document.createElement('button');
       button.type = 'button';
       button.className = 'selection-option selection-custom';
-      button.textContent = value ? `Use ${value}` : 'Clear mobile number';
+      button.textContent = value ? `Use ${value}` : source.id === 'orderInvoiceMobile' ? 'Clear mobile number' : 'Clear';
       button.addEventListener('click', () => choose(value));
       list.append(button);
     }

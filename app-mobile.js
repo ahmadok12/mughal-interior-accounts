@@ -411,7 +411,7 @@ class Store {
     const response = await netFetch(
       `${this.base}${path}`,
       { ...options, headers: this.headers(options.headers) },
-      { retries: isRead ? 2 : 0 },
+      { retries: isRead ? 2 : 0, timeout: options.timeout || 20000 },
     );
     if (response.status === 401 && !retried && state.refreshToken && (await this.refreshSession()))
       return this.send(path, options, true);
@@ -678,6 +678,20 @@ class Store {
       headers: { Prefer: 'return=representation' },
     });
     if (!removed?.length) throw new Error('Only the business owner can delete this record.');
+  }
+  async uploadAttachment(path, blob) {
+    await this.send(`/storage/v1/object/${ATTACHMENT_BUCKET}/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type },
+      body: blob,
+      timeout: 90000,
+    });
+  }
+  async downloadAttachment(path) {
+    const response = await this.send(`/storage/v1/object/authenticated/${ATTACHMENT_BUCKET}/${path}`, {
+      timeout: 60000,
+    });
+    return response.blob();
   }
   async rpc(name, payload) {
     return this.request(`/rest/v1/rpc/${name}`, { method: 'POST', body: JSON.stringify(payload) });
@@ -1475,6 +1489,10 @@ function openQuote(id = '') {
   $('#quoteShowBoth').checked = r?.pricing_mode === 'both';
   $('#quotePaymentTerms').value = r?.payment_terms || state.business?.default_payment_terms || '';
   $('#quoteNotes').value = r?.notes || '';
+  $('#quoteSizes').innerHTML = '';
+  $('#quoteSizesWrap').classList.toggle('hidden', !extrasReady());
+  (r?.quote_sizes || []).forEach(addQuoteSize);
+  openAttachmentDraft('quote', r?.attachments);
   $('#quoteSheetTitle').textContent = r?.quote_created ? 'Edit quote' : 'Add quote';
   openSheet('#quoteSheet');
 }
@@ -1654,12 +1672,224 @@ function invoiceItemOptions(selected = '') {
     `value="${selected}" selected`,
   );
 }
+// ---------- Sizes and attachments (project quotes and order invoices) ----------
+// They need migration 20261227000000_sizes_and_attachments.sql. Until it is run the options stay hidden.
+const ATTACHMENT_BUCKET = 'job-attachments',
+  ATTACHMENT_LIMIT = 6,
+  PDF_FILE_LIMIT = 10 * 1024 * 1024,
+  PHOTO_MAX_SIDE = 1600;
+const extrasReady = () => {
+  const rows = [...state.projects, ...state.walkInOrders];
+  return !cloud || !rows.length || rows.some((row) => 'attachments' in row);
+};
+const SIZE_FIELDS = [
+  ['height', 'Height', 'ft'],
+  ['width', 'Width', 'ft'],
+  ['depth', 'Depth', 'inch'],
+];
+const SIZE_UNITS = ['ft', 'cm', 'inch'];
+// Numbers 1-100 are offered; any other number (2.5, 210) can be typed in the search box.
+function sizeFieldsHtml(size = {}) {
+  if (!$('#sizeNumbers')) {
+    const list = document.createElement('datalist');
+    list.id = 'sizeNumbers';
+    list.innerHTML = Array.from({ length: 100 }, (_, i) => `<option value="${i + 1}"></option>`).join('');
+    document.body.append(list);
+  }
+  return SIZE_FIELDS.map(([key, label, unit]) => {
+    const chosen = size?.[`${key}_unit`] || unit;
+    return `<div class="size-field wide"><span class="size-label">${label}</span><input data-size="${key}" list="sizeNumbers" inputmode="decimal" autocomplete="off" data-allow-custom="true" aria-label="${label}" placeholder="Select" value="${esc(size?.[key] ?? '')}"><select data-size-unit="${key}" aria-label="${label} unit">${SIZE_UNITS.map((u) => `<option value="${u}"${u === chosen ? ' selected' : ''}>${u}</option>`).join('')}</select></div>`;
+  }).join('');
+}
+// Returns null when nothing is filled in. Throws when a measurement is not a number above zero.
+function readSize(node) {
+  const size = {};
+  SIZE_FIELDS.forEach(([key, label]) => {
+    const text = $(`[data-size="${key}"]`, node).value.trim();
+    if (!text) return;
+    const value = Number(text);
+    if (!(value > 0) || !Number.isFinite(value)) throw new Error(`${label} must be a number above zero.`);
+    size[key] = value;
+    size[`${key}_unit`] = $(`[data-size-unit="${key}"]`, node).value;
+  });
+  return Object.keys(size).length ? size : null;
+}
+const sizeValue = (size, key) => (size?.[key] ? `${qty(size[key])} ${esc(size[`${key}_unit`] || '')}` : '');
+const sizeLine = (size) =>
+  SIZE_FIELDS.filter(([key]) => size?.[key])
+    .map(([key, label]) => `<span class="size-part"><span>${label}</span> <span>${sizeValue(size, key)}</span></span>`)
+    .join('');
+function addQuoteSize(data = {}) {
+  if (!state.orderItems.length && !data.order_item_id) {
+    toast('Add items in the Orders tab first.');
+    return;
+  }
+  const row = document.createElement('div'),
+    listed = state.orderItems.some((item) => item.id === data.order_item_id);
+  row.className = 'invoice-line size-line';
+  // An item removed from the Orders tab later still shows on the quotes that used it.
+  row.innerHTML = `<div class="invoice-line-head"><b>Size</b><button class="remove-line" type="button" data-remove-size aria-label="Remove size">×</button></div><div class="invoice-line-grid"><label class="wide">Item<select data-size-item>${invoiceItemOptions(data.order_item_id || '')}${data.order_item_id && !listed ? `<option value="${esc(data.order_item_id)}" selected>${esc(data.item_name || '')}</option>` : ''}</select></label>${sizeFieldsHtml(data)}</div>`;
+  $('#quoteSizes').append(row);
+}
+function readQuoteSizes() {
+  return $$('.size-line', $('#quoteSizes')).flatMap((row) => {
+    const item = $('[data-size-item]', row),
+      size = readSize(row);
+    if (!item.value && !size) return []; // an empty row is ignored
+    if (!item.value || !size) throw new Error('Choose an item and at least one measurement for each size.');
+    return [{ order_item_id: item.value, item_name: item.selectedOptions[0].textContent.trim(), ...size }];
+  });
+}
+const quoteSizesTable = (job) =>
+  job.quote_sizes?.length
+    ? `<div class="order-document-table"><table class="order-invoice-table size-table"><thead><tr><th>Item</th>${SIZE_FIELDS.map(([, label]) => `<th>${label}</th>`).join('')}</tr></thead><tbody>${job.quote_sizes.map((size) => `<tr><td><b>${esc(size.item_name)}</b></td>${SIZE_FIELDS.map(([key]) => `<td class="numeric">${sizeValue(size, key) || '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    : '';
+
+// Files picked in a form wait here and are uploaded only when the form is saved.
+const attachmentDrafts = { quote: [], order: [] },
+  attachmentData = new Map(); // path -> data URL, so a photo is downloaded once
+const attachmentWrap = (kind) => $(`[data-attachments="${kind}"]`);
+function renderAttachmentDraft(kind) {
+  const wrap = attachmentWrap(kind),
+    files = attachmentDrafts[kind];
+  $('.attachment-list', wrap).innerHTML = files
+    .map(
+      (file, index) =>
+        `<div class="attachment-row">${file.data && file.type !== 'application/pdf' ? `<img src="${file.data}" alt="">` : `<i>${file.type === 'application/pdf' ? 'PDF' : 'JPG'}</i>`}<span>${esc(file.name)}</span><button class="remove-line" type="button" data-remove-attachment="${index}" aria-label="Remove attachment">×</button></div>`,
+    )
+    .join('');
+  // Lets the "discard unsaved changes?" check notice added or removed files.
+  $('[data-attachment-state]', wrap).value = files.map((file) => file.path).join('|');
+}
+function openAttachmentDraft(kind, saved) {
+  attachmentDrafts[kind] = (saved || []).map((file) => ({ ...file, data: attachmentData.get(file.path) || file.data }));
+  attachmentWrap(kind).classList.toggle('hidden', !extrasReady());
+  renderAttachmentDraft(kind);
+}
+const readAsDataUrl = (blob) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('This file could not be read.'));
+    reader.readAsDataURL(blob);
+  });
+// Phone photos are several MB. Shrink them so uploads and PDFs stay quick.
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('This photo type cannot be opened. Use a JPG or PNG photo.'));
+      image.src = url;
+    });
+    const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight)),
+      canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+    if (!blob) throw new Error('This file could not be read.');
+    return { blob, width: canvas.width, height: canvas.height };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+async function addAttachments(kind, files) {
+  for (const file of files) {
+    if (attachmentDrafts[kind].length >= ATTACHMENT_LIMIT) {
+      toast('You can attach up to 6 files.');
+      break;
+    }
+    try {
+      const pdf = file.type === 'application/pdf';
+      if (!pdf && !file.type.startsWith('image/')) throw new Error('Attach a photo or a PDF file.');
+      if (pdf && file.size > PDF_FILE_LIMIT) throw new Error('The PDF is too large. The limit is 10 MB.');
+      const made = pdf ? { blob: file } : await shrinkPhoto(file);
+      attachmentDrafts[kind].push({
+        path: `${state.businessId}/${uid()}.${pdf ? 'pdf' : 'jpg'}`,
+        name: file.name || 'Photo',
+        type: made.blob.type,
+        width: made.width || null,
+        height: made.height || null,
+        blob: made.blob,
+        data: await readAsDataUrl(made.blob),
+      });
+    } catch (error) {
+      toast(error.message);
+    }
+  }
+  renderAttachmentDraft(kind);
+}
+// Uploads what is new and returns the list to save on the quote or order.
+async function saveAttachments(kind) {
+  const saved = [];
+  for (const file of attachmentDrafts[kind]) {
+    if (file.blob && cloud) await store.uploadAttachment(file.path, file.blob);
+    file.blob = null; // a second try after a failed save does not upload it again
+    if (file.data) attachmentData.set(file.path, file.data);
+    const { path, name, type, width, height } = file;
+    saved.push({ path, name, type, width, height, ...(cloud ? {} : { data: file.data }) });
+  }
+  return saved;
+}
+function attachmentsBlock(files) {
+  if (!files?.length) return '';
+  const blocks = files.map((file, index) => {
+    if (file.type === 'application/pdf')
+      return `<div class="attachment-file" role="button" tabindex="0" data-open-attachment="${index}"><b>PDF</b> <span>${esc(file.name)}</span></div>`;
+    // The size is set before the photo loads, so page breaks are worked out correctly.
+    const w = Number(file.width) || 4,
+      h = Number(file.height) || 3;
+    return `<img data-attachment="${index}" alt="${esc(file.name)}" style="width:min(100%,${Math.round(Math.min(file.width ? w : 600, (460 * w) / h))}px);aspect-ratio:${w}/${h}">`;
+  });
+  // The heading sits inside the first block, so a page break never separates the two.
+  return `<section class="document-attachments">${blocks.map((html, index) => `<div class="attachment-block">${index ? '' : '<h4>Attachments</h4>'}${html}</div>`).join('')}</section>`;
+}
+async function attachmentUrl(file) {
+  if (!attachmentData.has(file.path))
+    attachmentData.set(file.path, file.data || (await readAsDataUrl(await store.downloadAttachment(file.path))));
+  return attachmentData.get(file.path);
+}
+// Fills in the photos of the open document. A PDF waits for this, so no photo is ever missing from it.
+function loadDetailAttachments(files = []) {
+  const detail = state.detail,
+    load = () =>
+      Promise.all(
+        $$('#detailBody img[data-attachment]').map(async (img) => {
+          if (img.getAttribute('src')) return;
+          const url = await attachmentUrl(files[Number(img.dataset.attachment)]);
+          img.src = url;
+          await img.decode?.();
+        }),
+      );
+  detail.files = files;
+  detail.photosReady = async () => {
+    try {
+      await load();
+    } catch {
+      throw new Error('An attachment could not be loaded. Check your internet and try again.');
+    }
+  };
+  if (files.length) detail.photosReady().catch((error) => state.detail === detail && toast(error.message));
+}
+async function openAttachment(button) {
+  const file = state.detail?.files?.[Number(button.dataset.openAttachment)];
+  if (!file) return;
+  await working('Opening attachment…', null, async () => {
+    const blob = file.data ? await (await fetch(file.data)).blob() : await store.downloadAttachment(file.path);
+    downloadPdfBlob(blob, file.name);
+  });
+}
 function addOrderInvoiceLine(data = {}) {
   const line = document.createElement('div'),
     quantity = numberInputValue(data.quantity),
     rate = numberInputValue(data.rate);
   line.className = 'invoice-line';
-  line.innerHTML = `<div class="invoice-line-head"><b>Invoice item</b><button class="remove-line" type="button" data-remove-order-line>×</button></div><div class="invoice-line-grid"><label class="wide">Item *<select data-order-line-item required>${invoiceItemOptions(data.order_item_id || '')}</select></label><label class="wide">Details<textarea data-order-line-details rows="2">${esc(data.details || '')}</textarea></label><label>Qty *<input data-order-line-qty type="number" min="0.001" step="0.001" value="${quantity}" required></label><label>Rate *<input data-order-line-rate type="number" min="0" step="0.01" value="${rate}" required></label><label class="wide">Amount<input data-order-line-amount value="${quantity && rate ? money(Number(quantity) * Number(rate)) : ''}" readonly></label></div>`;
+  line.innerHTML = `<div class="invoice-line-head"><b>Invoice item</b><button class="remove-line" type="button" data-remove-order-line>×</button></div><div class="invoice-line-grid"><label class="wide">Item *<select data-order-line-item required>${invoiceItemOptions(data.order_item_id || '')}</select></label>${extrasReady() ? `<div class="size-fields wide${data.order_item_id ? '' : ' hidden'}">${sizeFieldsHtml(data.size || {})}</div>` : ''}<label class="wide">Details<textarea data-order-line-details rows="2">${esc(data.details || '')}</textarea></label><label>Qty *<input data-order-line-qty type="number" min="0.001" step="0.001" value="${quantity}" required></label><label>Rate *<input data-order-line-rate type="number" min="0" step="0.01" value="${rate}" required></label><label class="wide">Amount<input data-order-line-amount value="${quantity && rate ? money(Number(quantity) * Number(rate)) : ''}" readonly></label></div>`;
   $('#orderInvoiceLines').append(line);
   recalcOrderInvoice();
 }
@@ -1701,6 +1931,7 @@ function openOrderInvoice(id = '') {
   $('#orderInvoiceCustomer').value = order?.customer_name || '';
   $('#orderInvoiceDiscount').value = numberInputValue(order?.discount);
   $('#orderInvoiceLines').innerHTML = '';
+  openAttachmentDraft('order', order?.attachments);
   const lines = order ? orderLines(order.id) : [];
   (lines.length ? lines : [{}]).forEach(addOrderInvoiceLine);
   $('#orderInvoiceSheetTitle').textContent = order ? 'Edit invoice' : 'Add invoice';
@@ -2313,13 +2544,14 @@ function detailRows(rows) {
 function setupDetail(
   type,
   row,
-  { title, kicker, html, actions = '', editable = true, deletable = true, documentName = '' },
+  { title, kicker, html, actions = '', editable = true, deletable = true, documentName = '', files = [] },
 ) {
   state.detail = { type, id: row.id, documentName: documentName || `${type}-${row.id}` };
   $('#detailKicker').textContent = kicker;
   $('#detailTitle').textContent = title;
   $('#detailBody').innerHTML = html;
   $('#detailActions').innerHTML = actions;
+  loadDetailAttachments(files);
   const download = $('#detailActions [data-detail-download]');
   if (download)
     download.insertAdjacentHTML(
@@ -2382,7 +2614,7 @@ function quoteDocument(r) {
       : r.pricing_mode === 'without_material'
         ? [['Without material', r.price_without_material]]
         : [['With material', r.price_with_material]];
-  return `<article class="detail-card pdf-document invoice-document quote-document">${projectDocumentHeader('PROJECT QUOTATION', r.project_number, r, r.quote_date)}<section class="document-table"><div class="document-table-head"><span>Project scope</span><span>Option</span><span>Amount</span></div>${prices.map(([label, value], index) => `<div class="document-table-row"><span>${index === 0 ? esc(r.description || '') : ''}</span><span>${esc(label)}</span><strong>${money(value)}</strong></div>`).join('')}</section>${documentFooter(
+  return `<article class="detail-card pdf-document invoice-document quote-document">${projectDocumentHeader('PROJECT QUOTATION', r.project_number, r, r.quote_date)}${quoteSizesTable(r)}<section class="document-table"><div class="document-table-head"><span>Project scope</span><span>Option</span><span>Amount</span></div>${prices.map(([label, value], index) => `<div class="document-table-row"><span>${index === 0 ? esc(r.description || '') : ''}</span><span>${esc(label)}</span><strong>${money(value)}</strong></div>`).join('')}</section>${documentFooter(
     [
       ['Project period', [date(r.start_date), date(r.expected_end_date)].filter(Boolean).join(' — ')],
       ['Number of days', r.days_to_complete ?? ''],
@@ -2390,7 +2622,7 @@ function quoteDocument(r) {
       ['Other details', r.notes],
       ['Status', r.status],
     ],
-  )}${disclaimerFooter()}</article>`;
+  )}${attachmentsBlock(r.attachments)}${disclaimerFooter()}</article>`;
 }
 function viewQuote(id) {
   const r = project(id);
@@ -2403,6 +2635,7 @@ function viewQuote(id) {
     actions: `<button class="button secondary block" data-detail-download>Download quote PDF</button>${approved ? '' : `<button class="button primary block" data-approve-quote="${r.id}">Approve quote</button>`}`,
     deletable: !approved,
     documentName: withCustomer(party(r.party_id)?.name, `quote-${r.project_number}`),
+    files: r.attachments || [],
   });
 }
 // What the customer still owes on this project or order today, after payments received.
@@ -2420,13 +2653,13 @@ function invoiceDocument(r) {
         (change.entry_type === 'scope_decrease' ? -1 : 1) * Number(change.amount),
       ]),
     ];
-  return `<article class="detail-card pdf-document invoice-document project-invoice-document">${projectDocumentHeader('PROJECT INVOICE', r.invoice_number, job, r.invoice_date)}<section class="document-table"><div class="document-table-head"><span>Type</span><span>Project scope</span><span>Amount</span></div>${lines.map(([type, scope, amount]) => `<div class="document-table-row"><span>${esc(type)}</span><span>${esc(scope || '')}</span><strong class="${amount < 0 ? 'negative' : ''}">${amount < 0 ? '− ' : ''}${money(Math.abs(amount))}</strong></div>`).join('')}<div class="document-total"><span>Invoice total</span><strong>${money(metric.revised)}</strong></div><div class="document-total document-balance"><div>${balanceLabel()}</div><strong>${money(projectBalance(job))}</strong></div></section>${documentFooter(
+  return `<article class="detail-card pdf-document invoice-document project-invoice-document">${projectDocumentHeader('PROJECT INVOICE', r.invoice_number, job, r.invoice_date)}${quoteSizesTable(job)}<section class="document-table"><div class="document-table-head"><span>Type</span><span>Project scope</span><span>Amount</span></div>${lines.map(([type, scope, amount]) => `<div class="document-table-row"><span>${esc(type)}</span><span>${esc(scope || '')}</span><strong class="${amount < 0 ? 'negative' : ''}">${amount < 0 ? '− ' : ''}${money(Math.abs(amount))}</strong></div>`).join('')}<div class="document-total"><span>Invoice total</span><strong>${money(metric.revised)}</strong></div><div class="document-total document-balance"><div>${balanceLabel()}</div><strong>${money(projectBalance(job))}</strong></div></section>${documentFooter(
     [
       ['Payment terms', job.payment_terms],
       ['Other details', job.notes],
       ['Project status', job.closed ? 'Closed' : 'Active'],
     ],
-  )}${disclaimerFooter()}</article>`;
+  )}${attachmentsBlock(job.attachments)}${disclaimerFooter()}</article>`;
 }
 function viewInvoice(id) {
   const r = state.invoices.find((x) => x.id === id);
@@ -2438,6 +2671,7 @@ function viewInvoice(id) {
       actions: '<button class="button primary block" data-detail-download>Download invoice PDF</button>',
       editable: false,
       documentName: withCustomer(party(project(r.project_id)?.party_id)?.name, `invoice-${r.invoice_number}`),
+      files: project(r.project_id)?.attachments || [],
     });
 }
 function viewReceipt(id) {
@@ -2609,7 +2843,7 @@ function orderInvoiceDocument(order) {
     subtotal =
       order.subtotal ??
       lines.reduce((sum, line) => sum + Number(line.amount ?? Number(line.quantity) * Number(line.rate)), 0);
-  return `<article class="detail-card pdf-document invoice-document order-invoice-document">${businessDocumentHeader('ORDER INVOICE')}<section class="document-meta"><div><small>CUSTOMER</small><b>${esc(order.customer_name)}</b><span>${esc(order.customer_phone || '')}</span></div><div><small>ORDER</small><b>${esc(order.order_number)}</b></div><div><small>DATE</small><b>${esc(date(invoice?.invoice_date || order.order_date))}</b></div><div><small>INVOICE NO.</small><b>${esc(invoice?.invoice_number || order.order_number)}</b></div></section><div class="order-document-table"><table class="order-invoice-table"><thead><tr><th>Item / details</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${lines.map((line) => `<tr><td><b>${esc(line.item_name)}</b><small>${esc(line.details || '')}</small></td><td class="numeric">${qty(line.quantity)}</td><td class="numeric">${money(line.rate)}</td><td class="numeric">${money(line.amount ?? Number(line.quantity) * Number(line.rate))}</td></tr>`).join('')}</tbody></table></div><dl class="order-document-totals"><div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div><div><dt>Discount</dt><dd class="negative">${Number(order.discount) > 0 ? '− ' : ''}${money(order.discount)}</dd></div><div class="invoice-grand-total"><dt>Grand total</dt><dd>${money(order.amount)}</dd></div><div class="document-balance"><dt>${balanceLabel()}</dt><dd>${money(orderDue(order))}</dd></div></dl>${disclaimerFooter()}</article>`;
+  return `<article class="detail-card pdf-document invoice-document order-invoice-document">${businessDocumentHeader('ORDER INVOICE')}<section class="document-meta"><div><small>CUSTOMER</small><b>${esc(order.customer_name)}</b><span>${esc(order.customer_phone || '')}</span></div><div><small>ORDER</small><b>${esc(order.order_number)}</b></div><div><small>DATE</small><b>${esc(date(invoice?.invoice_date || order.order_date))}</b></div><div><small>INVOICE NO.</small><b>${esc(invoice?.invoice_number || order.order_number)}</b></div></section><div class="order-document-table"><table class="order-invoice-table"><thead><tr><th>Item / details</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${lines.map((line) => `<tr><td><b>${esc(line.item_name)}</b>${line.size ? `<small class="line-size">${sizeLine(line.size)}</small>` : ''}<small>${esc(line.details || '')}</small></td><td class="numeric">${qty(line.quantity)}</td><td class="numeric">${money(line.rate)}</td><td class="numeric">${money(line.amount ?? Number(line.quantity) * Number(line.rate))}</td></tr>`).join('')}</tbody></table></div><dl class="order-document-totals"><div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div><div><dt>Discount</dt><dd class="negative">${Number(order.discount) > 0 ? '− ' : ''}${money(order.discount)}</dd></div><div class="invoice-grand-total"><dt>Grand total</dt><dd>${money(order.amount)}</dd></div><div class="document-balance"><dt>${balanceLabel()}</dt><dd>${money(orderDue(order))}</dd></div></dl>${attachmentsBlock(order.attachments)}${disclaimerFooter()}</article>`;
 }
 function viewOrderInvoice(id) {
   const order = walkInOrder(id),
@@ -2621,6 +2855,7 @@ function viewOrderInvoice(id) {
       html: orderInvoiceDocument(order),
       actions: '<button class="button primary block" data-detail-download>Download invoice PDF</button>',
       documentName: withCustomer(order.customer_name, `order-invoice-${invoice?.invoice_number || order.order_number}`),
+      files: order.attachments || [],
     });
 }
 function viewOrderReceipt(id) {
@@ -2956,7 +3191,10 @@ async function downloadCurrent(button) {
     throw new Error('PDF download is unavailable. Refresh with an internet connection.');
   node.classList.add('pdf-exporting');
   try {
-    await working('Preparing your PDF…', button, () => html2pdf().set(detailPdfOptions()).from(window.MughalI18n ? window.MughalI18n.pdfSource(node) : node).save());
+    await working('Preparing your PDF…', button, async () => {
+      await state.detail?.photosReady?.();
+      await html2pdf().set(detailPdfOptions()).from(window.MughalI18n ? window.MughalI18n.pdfSource(node) : node).save();
+    });
     toast('PDF downloaded.');
   } finally {
     node.classList.remove('pdf-exporting');
@@ -3024,6 +3262,7 @@ async function shareCurrent(button) {
   node.classList.add('pdf-exporting');
   try {
     await working('Preparing PDF for WhatsApp…', button, async () => {
+      await state.detail?.photosReady?.();
       const worker = html2pdf().set(detailPdfOptions()).from(window.MughalI18n ? window.MughalI18n.pdfSource(node) : node);
       if (typeof worker.outputPdf !== 'function')
         throw new Error('PDF sharing is not supported by this browser.');
@@ -3189,6 +3428,13 @@ $('#quoteForm').addEventListener('submit', async (e) => {
     toast('Enter at least one quotation amount.');
     return;
   }
+  let sizes;
+  try {
+    sizes = readQuoteSizes();
+  } catch (error) {
+    toast(error.message);
+    return;
+  }
   const row = {
       id: selected.id,
       description: $('#quoteDetails').value.trim() || null,
@@ -3212,6 +3458,7 @@ $('#quoteForm').addEventListener('submit', async (e) => {
     download = e.submitter?.dataset.submitMode === 'download';
   try {
     await working(download ? 'Saving quote and preparing PDF…' : 'Saving quote…', e.submitter, async () => {
+      if (extrasReady()) Object.assign(row, { quote_sizes: sizes, attachments: await saveAttachments('quote') });
       const saved = await store.save('projects', row, true);
       upsert(state.projects, saved);
       closeSheets();
@@ -3574,6 +3821,14 @@ $('#orderInvoiceForm').addEventListener('submit', async (e) => {
     toast('Discount must be between zero and the subtotal.');
     return;
   }
+  const extras = extrasReady();
+  try {
+    if (extras)
+      $$('.invoice-line', $('#orderInvoiceLines')).forEach((line, index) => (items[index].size = readSize(line)));
+  } catch (error) {
+    toast(error.message);
+    return;
+  }
   const payload = {
     p_invoice_date: $('#orderInvoiceDate').value,
     p_customer_name: $('#orderInvoiceCustomer').value.trim(),
@@ -3585,7 +3840,16 @@ $('#orderInvoiceForm').addEventListener('submit', async (e) => {
   try {
     await working(existing ? 'Updating order invoice…' : 'Saving order invoice…', e.submitter, async () => {
       let orderId = existing?.id;
-      if (cloud) {
+      const attachments = extras ? await saveAttachments('order') : [];
+      if (cloud && extras) {
+        orderId = await store.rpc('save_order_invoice', {
+          p_order_id: existing?.id || null,
+          p_business_id: state.businessId,
+          ...payload,
+          p_attachments: attachments,
+        });
+        await store.load();
+      } else if (cloud) {
         orderId = existing
           ? await store.rpc('update_order_invoice', { p_order_id: existing.id, ...payload })
           : await store.rpc('create_order_invoice', { p_business_id: state.businessId, ...payload });
@@ -3599,6 +3863,7 @@ $('#orderInvoiceForm').addEventListener('submit', async (e) => {
           subtotal,
           discount,
           amount: total,
+          attachments,
         });
         Object.assign(orderInvoice(existing), { invoice_date: payload.p_invoice_date, amount: total });
         state.orderInvoiceItems = state.orderInvoiceItems.filter(
@@ -3627,6 +3892,7 @@ $('#orderInvoiceForm').addEventListener('submit', async (e) => {
           amount: total,
           subtotal,
           discount,
+          attachments,
           status: 'Pending',
           created_at: new Date().toISOString(),
         };
@@ -4890,8 +5156,36 @@ $('#orderInvoiceLines').addEventListener('change', (e) => {
       item = state.orderItems.find((r) => r.id === e.target.value),
       details = $('[data-order-line-details]', line);
     if (item && !details.value) details.value = item.details || '';
+    $('.size-fields', line)?.classList.toggle('hidden', !item);
     recalcOrderInvoice();
   }
+});
+$('#addQuoteSize').addEventListener('click', () => addQuoteSize());
+$('#quoteSizes').addEventListener('click', (e) => e.target.closest('[data-remove-size]')?.closest('.size-line').remove());
+$$('[data-attachments]').forEach((wrap) => {
+  const kind = wrap.dataset.attachments,
+    picker = $('input[type="file"]', wrap);
+  $('[data-add-attachment]', wrap).addEventListener('click', () => picker.click());
+  picker.addEventListener('change', async () => {
+    const files = [...picker.files];
+    picker.value = '';
+    try {
+      await working('Adding attachment…', null, () => addAttachments(kind, files));
+    } catch {}
+  });
+  wrap.addEventListener('click', (e) => {
+    const remove = e.target.closest('[data-remove-attachment]');
+    if (!remove) return;
+    attachmentDrafts[kind].splice(Number(remove.dataset.removeAttachment), 1);
+    renderAttachmentDraft(kind);
+  });
+});
+$('#detailBody').addEventListener('click', (e) => {
+  const button = e.target.closest('[data-open-attachment]');
+  if (button) openAttachment(button).catch(() => {});
+});
+$('#detailBody').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('[data-open-attachment]')) e.target.click();
 });
 ['orderMaterialOrder', 'orderMaterialItem'].forEach((id) =>
   $('#' + id).addEventListener('change', updateOrderMaterialCost),

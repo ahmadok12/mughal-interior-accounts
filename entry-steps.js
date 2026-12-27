@@ -166,6 +166,8 @@
     quoteForm: {
       steps: [
         { q: 'Which project is this quote for?', short: 'Project', f: '#quoteProjectSearch' },
+        { q: 'Any sizes to add? (optional)', short: 'Sizes', f: '#addQuoteSize', with: ['#quoteSizes'],
+          summary: (form) => sizeSummary(form) },
         { q: 'What is included in the work?', short: 'Work', f: '#quoteDetails' },
         { q: 'When will the work happen?', short: 'Dates', f: '#quoteStart', with: ['#quoteEnd'],
           summary: (form) => [form.querySelector('#quoteStart').value, form.querySelector('#quoteEnd').value].filter(Boolean).join(' → ') +
@@ -175,7 +177,7 @@
             .filter(([, sel]) => form.querySelector(sel).value).map(([label, sel]) => `${label} ${amountText(form.querySelector(sel).value)}`).join(' · ') },
         { q: 'Payment terms and other details', short: 'Terms', f: '#quotePaymentTerms', with: ['#quoteNotes'] },
       ],
-      review: [],
+      review: ['[data-attachments]'],
     },
     orderInvoiceForm: {
       steps: [
@@ -193,7 +195,7 @@
           },
         },
       ],
-      review: ['#orderInvoiceDate'],
+      review: ['#orderInvoiceDate', '[data-attachments]'],
     },
 
     // ---------- Sprint 4: adding records. Required answers are asked; optional details sit on the review. ----------
@@ -265,6 +267,13 @@
       .filter(Boolean);
     if (!names.length) return '';
     return names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+  }
+
+  function sizeSummary(form) {
+    const names = Array.from(form.querySelectorAll('[data-size-item]'))
+      .map((sel) => (sel.value ? sel.selectedOptions[0].textContent.trim() : ''))
+      .filter(Boolean);
+    return names.join(', ');
   }
 
   const flows = new Map();

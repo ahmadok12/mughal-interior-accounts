@@ -959,6 +959,35 @@ Returned material | واپس آیا میٹیریل | Wapas aaya material
 Recording partner drawing… | پارٹنر نکاسی درج ہو رہی ہے… | Partner nikasi darj ho rahi hai…
 Report downloaded. Attach it to your WhatsApp chat. | رپورٹ ڈاؤن لوڈ ہو گئی، اسے واٹس ایپ چیٹ میں لگائیں۔ | Report download ho gayi, ise WhatsApp chat mein lagayein.
 Report shared. | رپورٹ بھیج دی گئی۔ | Report bhej di gayi.
+Sizes | سائز | Sizes
+Size | سائز | Size
+Add size | سائز شامل کریں | Size shamil karein
+Remove size | سائز ہٹائیں | Size hatayein
+Any sizes to add? (optional) | کوئی سائز شامل کرنا ہے؟ (اختیاری) | Koi size shamil karna hai? (ikhtiyari)
+Height | اونچائی | Oonchai
+Width | چوڑائی | Chorai
+Depth | گہرائی | Gehrai
+Height unit | اونچائی کا یونٹ | Oonchai ka unit
+Width unit | چوڑائی کا یونٹ | Chorai ka unit
+Depth unit | گہرائی کا یونٹ | Gehrai ka unit
+Height must be a number above zero. | اونچائی صفر سے زیادہ نمبر ہونی چاہیے۔ | Oonchai zero se zyada number honi chahiye.
+Width must be a number above zero. | چوڑائی صفر سے زیادہ نمبر ہونی چاہیے۔ | Chorai zero se zyada number honi chahiye.
+Depth must be a number above zero. | گہرائی صفر سے زیادہ نمبر ہونی چاہیے۔ | Gehrai zero se zyada number honi chahiye.
+Add items in the Orders tab first. | پہلے آرڈرز میں آئٹم شامل کریں۔ | Pehle Orders mein item shamil karein.
+Choose an item and at least one measurement for each size. | ہر سائز کے لیے آئٹم اور کم از کم ایک ناپ منتخب کریں۔ | Har size ke liye item aur kam az kam ek naap chunein.
+Attachments | منسلک فائلیں | Attachments
+Add attachment | فائل لگائیں | Attachment lagayein
+Remove attachment | فائل ہٹائیں | Attachment hatayein
+Photos or PDF files. Photos print on the document. | تصاویر یا پی ڈی ایف۔ تصاویر دستاویز پر چھپتی ہیں۔ | Tasveerein ya PDF. Tasveerein document par print hoti hain.
+You can attach up to 6 files. | زیادہ سے زیادہ 6 فائلیں لگا سکتے ہیں۔ | Zyada se zyada 6 files laga sakte hain.
+Attach a photo or a PDF file. | تصویر یا پی ڈی ایف فائل لگائیں۔ | Tasveer ya PDF file lagayein.
+The PDF is too large. The limit is 10 MB. | پی ڈی ایف بہت بڑی ہے۔ حد 10 ایم بی ہے۔ | PDF bohat bari hai. Hadd 10 MB hai.
+This photo type cannot be opened. Use a JPG or PNG photo. | یہ تصویر نہیں کھل سکتی۔ جے پی جی یا پی این جی تصویر لگائیں۔ | Yeh tasveer nahin khul sakti. JPG ya PNG tasveer lagayein.
+This file could not be read. | یہ فائل نہیں پڑھی جا سکی۔ | Yeh file nahin parhi ja saki.
+An attachment could not be loaded. Check your internet and try again. | ایک فائل لوڈ نہیں ہو سکی۔ انٹرنیٹ دیکھ کر دوبارہ کوشش کریں۔ | Ek attachment load nahin ho saki. Internet dekh kar dobara koshish karein.
+Adding attachment… | فائل شامل ہو رہی ہے… | Attachment shamil ho rahi hai…
+Opening attachment… | فائل کھل رہی ہے… | Attachment khul rahi hai…
+Clear | صاف کریں | Saaf karein
 Your PDF is ready | آپ کی پی ڈی ایف تیار ہے | Aap ki PDF tayyar hai
 Tap below to send it. | بھیجنے کے لیے نیچے دبائیں۔ | Bhejne ke liye neeche dabayein.
 Returnable from this job | اس کام سے قابلِ واپسی | Is kaam se qabil-e-wapsi
