@@ -1,6 +1,7 @@
 // Mughal Interior Accounts: saves and opens attachments in a PRIVATE Cloudflare R2 bucket.
 //
-// Paste this whole file into a Cloudflare Worker, then add an R2 bucket binding named ATTACHMENTS.
+// Paste this whole file into a Cloudflare Worker, then add an R2 bucket binding
+// named ATTACHMENTS (the name MY_BUCKET from Cloudflare's sample also works).
 // There are no secret keys in this file. Every request must carry the app user's sign-in, and
 // Supabase is asked whether that user belongs to the business that owns the file.
 
@@ -25,9 +26,10 @@ export default {
     const reply = (status, message) => Response.json({ message }, { status, headers: cors });
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
+    const bucket = env.ATTACHMENTS || env.MY_BUCKET;
     const { pathname } = new URL(request.url);
-    if (pathname === '/') return reply(200, env.ATTACHMENTS ? 'Attachments are connected to R2.' : 'The R2 binding named ATTACHMENTS is missing.');
-    if (!env.ATTACHMENTS) return reply(500, 'The R2 binding named ATTACHMENTS is missing.');
+    if (pathname === '/') return reply(200, bucket ? 'Attachments are connected to R2.' : 'The R2 bucket binding is missing.');
+    if (!bucket) return reply(500, 'The R2 bucket binding is missing.');
     const match = FILE_PATH.exec(pathname);
     if (!match) return reply(404, 'File not found.');
     if (request.method !== 'GET' && request.method !== 'PUT') return reply(405, 'Not allowed.');
@@ -39,7 +41,7 @@ export default {
     const key = pathname.slice(1);
 
     if (request.method === 'GET') {
-      const file = await env.ATTACHMENTS.get(key);
+      const file = await bucket.get(key);
       if (!file) return reply(404, 'File not found.');
       return new Response(file.body, {
         headers: { ...cors, 'Content-Type': TYPES[match[2]], 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' },
@@ -52,8 +54,8 @@ export default {
     const body = await request.arrayBuffer();
     if (!body.byteLength || body.byteLength > MAX_BYTES) return reply(413, 'The file is too large. The limit is 10 MB.');
     // Saved files are never replaced. Sending the same file again after a weak connection is fine.
-    if (!(await env.ATTACHMENTS.head(key)))
-      await env.ATTACHMENTS.put(key, body, { httpMetadata: { contentType: TYPES[match[2]] } });
+    if (!(await bucket.head(key)))
+      await bucket.put(key, body, { httpMetadata: { contentType: TYPES[match[2]] } });
     return reply(200, 'Saved.');
   },
 };
