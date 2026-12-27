@@ -988,6 +988,17 @@ An attachment could not be loaded. Check your internet and try again. | ایک �
 Adding attachment… | فائل شامل ہو رہی ہے… | Attachment shamil ho rahi hai…
 Opening attachment… | فائل کھل رہی ہے… | Attachment khul rahi hai…
 Clear | صاف کریں | Saaf karein
+Base contract amount | اصل معاہدہ رقم | Asal contract raqam
+Tap to use the quote price: | کوٹیشن کی رقم لگانے کے لیے دبائیں: | Quotation ki raqam lagane ke liye dabayein:
+Additions and deductions | اضافہ اور کٹوتی | Izafa aur katauti
+Remove change | تبدیلی ہٹائیں | Tabdeeli hatayein
+Project details, payment terms and other details also change on the quote. The quote price stays the same. Edit the quote to change sizes or attachments. | پراجیکٹ کی تفصیل، ادائیگی کی شرائط اور دیگر تفصیل کوٹیشن پر بھی بدلیں گی۔ کوٹیشن کی رقم وہی رہے گی۔ سائز یا فائلیں بدلنے کے لیے کوٹیشن میں ترمیم کریں۔ | Project ki tafseel, payment terms aur doosri tafseel quotation par bhi badlengi. Quotation ki raqam wahi rahegi. Size ya attachments badalne ke liye quotation mein tarmeem karein.
+Saving invoice… | انوائس محفوظ ہو رہی ہے… | Invoice save ho rahi hai…
+Invoice updated. | انوائس اپ ڈیٹ ہو گئی۔ | Invoice update ho gayi.
+Enter an amount and details for every line. | ہر لائن کی رقم اور تفصیل درج کریں۔ | Har line ki raqam aur tafseel darj karein.
+Invoice total cannot be below zero. | انوائس کی کل رقم صفر سے کم نہیں ہو سکتی۔ | Invoice ki kul raqam zero se kam nahin ho sakti.
+Quote saved and invoice amount updated. | کوٹیشن محفوظ اور انوائس کی رقم اپ ڈیٹ ہو گئی۔ | Quotation save aur invoice ki raqam update ho gayi.
+Quote saved. The invoice amount did not change. Open the invoice and tap Edit to change it. | کوٹیشن محفوظ ہو گئی۔ انوائس کی رقم نہیں بدلی۔ بدلنے کے لیے انوائس کھول کر ترمیم دبائیں۔ | Quotation save ho gayi. Invoice ki raqam nahin badli. Badalne ke liye invoice khol kar Edit dabayein.
 Your PDF is ready | آپ کی پی ڈی ایف تیار ہے | Aap ki PDF tayyar hai
 Tap below to send it. | بھیجنے کے لیے نیچے دبائیں۔ | Bhejne ke liye neeche dabayein.
 Returnable from this job | اس کام سے قابلِ واپسی | Is kaam se qabil-e-wapsi

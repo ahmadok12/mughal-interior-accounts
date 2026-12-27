@@ -156,7 +156,7 @@
       else if (button.id === 'logoutBtn') name = 'logout';
       else if (
         button.hasAttribute('data-close') ||
-        button.matches('[data-remove-order-line],[data-remove-purchase-line],[data-remove-size],[data-remove-attachment]')
+        button.matches('[data-remove-order-line],[data-remove-purchase-line],[data-remove-size],[data-remove-attachment],[data-remove-change]')
       )
         name = 'close';
       else if (button.id === 'detailDelete') name = 'trash';
@@ -181,7 +181,7 @@
             'aria-label',
             name === 'back' ? 'Back' : name === 'logout' ? 'Sign out' : 'Close',
           );
-      } else if (label.startsWith('+ ')) {
+      } else if (name === 'plus' && label.startsWith('+ ')) {
         const text = Array.from(button.childNodes).find(
           (node) => node.nodeType === 3 && node.textContent.includes('+ '),
         );

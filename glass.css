@@ -671,6 +671,12 @@
   .invoice-line label { font-size: 12px; }
   .material-import > div b,
   .material-assignment-total span,
+  /* The card is light in this theme, so its text must be dark. */
+  .totals-card { color: #16382c; }
+  .totals-card label { color: #4d5f55; }
+  .totals-card input { border: 1px solid #d5ddd5 !important; background: #fff !important; color: #16382c !important; }
+  .totals-card .grand-total { border-top-color: rgba(22, 56, 44, 0.16); }
+  #invoiceEditSheet .totals-card .grand-total { padding-top: 0; border-top: 0; }
   .totals-card > span { font-size: 13.5px; }
   .totals-card .grand-total { font-size: 16px; }
   .empty { font-size: 14px; }

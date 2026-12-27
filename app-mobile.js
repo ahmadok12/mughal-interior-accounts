@@ -1666,6 +1666,66 @@ function openScope() {
   $('#scopeDate').value = today();
   openSheet('#scopeSheet');
 }
+// The quote price the customer accepted. Its amount is copied to the project when the quote is approved.
+const acceptedPrice = (row) =>
+  Number(
+    (row.contract_type === 'with_material'
+      ? row.price_with_material
+      : row.contract_type === 'without_material'
+        ? row.price_without_material
+        : 0) || 0,
+  );
+const invoiceChanges = (jobId) =>
+  state.entries
+    .filter((r) => r.project_id === jobId && ['scope_increase', 'scope_decrease'].includes(r.entry_type))
+    .sort((a, b) => String(a.entry_date).localeCompare(String(b.entry_date)));
+function openInvoiceEdit(id) {
+  const invoice = state.invoices.find((r) => r.id === id),
+    job = project(invoice?.project_id);
+  if (!job) return;
+  $('#invoiceEditForm').reset();
+  $('#invoiceEditId').value = id;
+  $('#invoiceEditDate').value = invoice.invoice_date || today();
+  $('#invoiceEditAmount').value = numberInputValue(job.original_contract_amount);
+  $('#invoiceEditDetails').value = job.description || '';
+  $('#invoiceEditTerms').value = job.payment_terms || '';
+  $('#invoiceEditNotes').value = job.notes || '';
+  $('#invoiceEditPrices').innerHTML = [
+    ['With material', job.price_with_material],
+    ['Without material', job.price_without_material],
+  ]
+    .filter(([, price]) => Number(price) > 0)
+    .map(
+      ([label, price]) =>
+        `<button class="button secondary" type="button" data-use-price="${Number(price)}"><span>${label}</span> <b>${money(price)}</b></button>`,
+    )
+    .join('');
+  const changes = invoiceChanges(job.id);
+  $('#invoiceEditChangesWrap').classList.toggle('hidden', !changes.length);
+  $('#invoiceEditChanges').innerHTML = changes
+    .map(
+      (r) =>
+        `<div class="invoice-line" data-change-id="${esc(r.id)}"><div class="invoice-line-head"><b>${esc(date(r.entry_date))}</b>${state.role === 'owner' ? '<button class="remove-line" type="button" data-remove-change aria-label="Remove change">×</button>' : ''}</div><div class="invoice-line-grid"><label>Change type<select data-change-type><option value="scope_increase">Increase scope</option><option value="scope_decrease"${r.entry_type === 'scope_decrease' ? ' selected' : ''}>Decrease scope</option></select></label><label>Amount *<input data-change-amount type="number" min="0.01" step="0.01" inputmode="decimal" value="${Number(r.amount)}" required></label><label class="wide">Scope details *<textarea data-change-details rows="2" required>${esc(r.description || '')}</textarea></label></div></div>`,
+    )
+    .join('');
+  recalcInvoiceEdit();
+  openSheet('#invoiceEditSheet');
+}
+const readInvoiceChanges = () =>
+  $$('[data-change-id]', $('#invoiceEditChanges')).map((line) => ({
+    id: line.dataset.changeId,
+    entry_type: $('[data-change-type]', line).value,
+    amount: Number($('[data-change-amount]', line).value),
+    description: $('[data-change-details]', line).value.trim(),
+  }));
+const invoiceEditTotal = () =>
+  readInvoiceChanges().reduce(
+    (sum, r) => sum + (r.entry_type === 'scope_decrease' ? -r.amount : r.amount),
+    Number($('#invoiceEditAmount').value || 0),
+  );
+function recalcInvoiceEdit() {
+  $('#invoiceEditTotal').textContent = money(invoiceEditTotal());
+}
 function invoiceItemOptions(selected = '') {
   return options(state.orderItems, (r) => r.name, 'Select item').replace(
     `value="${selected}"`,
@@ -2669,7 +2729,7 @@ function viewInvoice(id) {
       kicker: 'INVOICE DETAILS',
       html: invoiceDocument(r),
       actions: '<button class="button primary block" data-detail-download>Download invoice PDF</button>',
-      editable: false,
+      deletable: false,
       documentName: withCustomer(party(project(r.project_id)?.party_id)?.name, `invoice-${r.invoice_number}`),
       files: project(r.project_id)?.attachments || [],
     });
@@ -3459,12 +3519,28 @@ $('#quoteForm').addEventListener('submit', async (e) => {
   try {
     await working(download ? 'Saving quote and preparing PDF…' : 'Saving quote…', e.submitter, async () => {
       if (extrasReady()) Object.assign(row, { quote_sizes: sizes, attachments: await saveAttachments('quote') });
+      // Keep the invoice at the accepted quote price, unless its amount was changed separately.
+      const invoice = state.invoices.find((r) => r.project_id === selected.id),
+        oldPrice = acceptedPrice(selected),
+        newPrice = acceptedPrice({ ...selected, ...row }),
+        priceChanged = selected.status === 'Approved' && Boolean(invoice) && newPrice !== oldPrice,
+        follows =
+          priceChanged && newPrice > 0 && oldPrice === Number(selected.original_contract_amount || 0);
+      if (follows) row.original_contract_amount = newPrice;
       const saved = await store.save('projects', row, true);
       upsert(state.projects, saved);
+      if (follows)
+        upsert(state.invoices, await store.save('invoices', { id: invoice.id, amount: newPrice }, true));
       closeSheets();
       render();
       viewQuote(saved.id);
-      toast('Quote saved.');
+      toast(
+        follows
+          ? 'Quote saved and invoice amount updated.'
+          : priceChanged
+            ? 'Quote saved. The invoice amount did not change. Open the invoice and tap Edit to change it.'
+            : 'Quote saved.',
+      );
       if (download) await downloadCurrent($('[data-detail-download]'));
     });
   } catch {}
@@ -3521,6 +3597,84 @@ $('#approvalForm').addEventListener('submit', async (e) => {
       toast('Quote approved and invoice created.');
     });
   } catch {}
+});
+$('#invoiceEditForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const invoice = state.invoices.find((r) => r.id === $('#invoiceEditId').value),
+    job = project(invoice?.project_id);
+  if (!job) return;
+  const amount = Number($('#invoiceEditAmount').value),
+    changes = readInvoiceChanges();
+  if (!(amount > 0) || changes.some((r) => !(r.amount > 0) || !r.description)) {
+    toast('Enter an amount and details for every line.');
+    return;
+  }
+  if (invoiceEditTotal() < 0) {
+    toast('Invoice total cannot be below zero.');
+    return;
+  }
+  try {
+    await working('Saving invoice…', e.submitter, async () => {
+      const kept = new Set(changes.map((r) => r.id));
+      for (const old of invoiceChanges(job.id)) {
+        if (!kept.has(old.id)) {
+          await store.remove('project_entries', old.id);
+          state.entries = state.entries.filter((r) => r.id !== old.id);
+          continue;
+        }
+        const next = changes.find((r) => r.id === old.id);
+        if (
+          next.entry_type !== old.entry_type ||
+          next.amount !== Number(old.amount) ||
+          next.description !== (old.description || '')
+        )
+          upsert(state.entries, await store.save('project_entries', { ...(cloud ? {} : old), ...next }, true));
+      }
+      upsert(
+        state.projects,
+        await store.save(
+          'projects',
+          {
+            ...(cloud ? {} : job),
+            id: job.id,
+            original_contract_amount: amount,
+            description: $('#invoiceEditDetails').value.trim() || null,
+            payment_terms: $('#invoiceEditTerms').value.trim() || null,
+            notes: $('#invoiceEditNotes').value.trim() || null,
+            updated_at: new Date().toISOString(),
+          },
+          true,
+        ),
+      );
+      upsert(
+        state.invoices,
+        await store.save(
+          'invoices',
+          {
+            ...(cloud ? {} : invoice),
+            id: invoice.id,
+            invoice_date: $('#invoiceEditDate').value,
+            amount,
+            updated_at: new Date().toISOString(),
+          },
+          true,
+        ),
+      );
+      store.persist();
+      closeSheets();
+      render();
+      viewInvoice(invoice.id);
+      toast('Invoice updated.');
+    });
+  } catch {}
+});
+$('#invoiceEditForm').addEventListener('input', recalcInvoiceEdit);
+$('#invoiceEditForm').addEventListener('change', recalcInvoiceEdit);
+$('#invoiceEditForm').addEventListener('click', (e) => {
+  const price = e.target.closest('[data-use-price]');
+  if (price) $('#invoiceEditAmount').value = price.dataset.usePrice;
+  e.target.closest('[data-remove-change]')?.closest('[data-change-id]').remove();
+  recalcInvoiceEdit();
 });
 $('#scopeForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -5095,6 +5249,7 @@ document.addEventListener('click', async (e) => {
     if (d.type === 'party') openParty(d.id);
     if (d.type === 'project') openProject(d.id);
     if (d.type === 'quote') openQuote(d.id);
+    if (d.type === 'invoice') openInvoiceEdit(d.id);
     if (d.type === 'receipt') openReceipt(d.id);
     if (d.type === 'labourPerson') openLabourPerson(d.id);
     if (d.type === 'labourAdvance') openPayAdvance(d.id);
