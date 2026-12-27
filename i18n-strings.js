@@ -987,7 +987,6 @@ This file could not be read. | یہ فائل نہیں پڑھی جا سکی۔ | Y
 An attachment could not be loaded. Check your internet and try again. | ایک فائل لوڈ نہیں ہو سکی۔ انٹرنیٹ دیکھ کر دوبارہ کوشش کریں۔ | Ek attachment load nahin ho saki. Internet dekh kar dobara koshish karein.
 Adding attachment… | فائل شامل ہو رہی ہے… | Attachment shamil ho rahi hai…
 Opening attachment… | فائل کھل رہی ہے… | Attachment khul rahi hai…
-Clear | صاف کریں | Saaf karein
 Base contract amount | اصل معاہدہ رقم | Asal contract raqam
 Tap to use the quote price: | کوٹیشن کی رقم لگانے کے لیے دبائیں: | Quotation ki raqam lagane ke liye dabayein:
 Additions and deductions | اضافہ اور کٹوتی | Izafa aur katauti
@@ -999,6 +998,9 @@ Enter an amount and details for every line. | ہر لائن کی رقم اور �
 Invoice total cannot be below zero. | انوائس کی کل رقم صفر سے کم نہیں ہو سکتی۔ | Invoice ki kul raqam zero se kam nahin ho sakti.
 Quote saved and invoice amount updated. | کوٹیشن محفوظ اور انوائس کی رقم اپ ڈیٹ ہو گئی۔ | Quotation save aur invoice ki raqam update ho gayi.
 Quote saved. The invoice amount did not change. Open the invoice and tap Edit to change it. | کوٹیشن محفوظ ہو گئی۔ انوائس کی رقم نہیں بدلی۔ بدلنے کے لیے انوائس کھول کر ترمیم دبائیں۔ | Quotation save ho gayi. Invoice ki raqam nahin badli. Badalne ke liye invoice khol kar Edit dabayein.
+Total paid | کل ادا شدہ | Kul ada shuda
+Outstanding payment | باقی ادائیگی | Baqi adaigi
+Previous balance | پچھلا بقایا | Pichla baqaya
 Your PDF is ready | آپ کی پی ڈی ایف تیار ہے | Aap ki PDF tayyar hai
 Tap below to send it. | بھیجنے کے لیے نیچے دبائیں۔ | Bhejne ke liye neeche dabayein.
 Returnable from this job | اس کام سے قابلِ واپسی | Is kaam se qabil-e-wapsi

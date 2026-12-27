@@ -30,3 +30,7 @@
 .selection-empty{padding:20px 8px;margin:0;text-align:center;color:#5e6f61;font-size:14px}
 .selection-error{color:#a32d3d;font-size:13px;margin:0}
 @media print{.selection-dialog,.search-select-trigger{display:none!important}}
+
+/* On-screen keyboard open (see the end of mobile-controls.js) */
+.keyboard-open .sheet:not(.hidden),.keyboard-open .selection-dialog[open]{bottom:var(--keyboard);max-height:calc(var(--visible-height) - 8px)}
+.keyboard-open .sheet .form-actions{position:static}

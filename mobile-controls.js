@@ -300,7 +300,7 @@
         button = document.createElement('button');
       button.type = 'button';
       button.className = 'selection-option selection-custom';
-      button.textContent = value ? `Use ${value}` : source.id === 'orderInvoiceMobile' ? 'Clear mobile number' : 'Clear';
+      button.textContent = value ? `Use ${value}` : 'Clear mobile number';
       button.addEventListener('click', () => choose(value));
       list.append(button);
     }
@@ -477,4 +477,47 @@
     },
   };
   refresh();
+})();
+
+// Keep entry forms above the on-screen keyboard. Phones draw the keyboard over the page without
+// telling fixed panels, so the panel is moved up by the keyboard's height and made to fit the rest.
+(() => {
+  const view = window.visualViewport,
+    root = document.documentElement;
+  if (!view) return;
+  const PANELS = '.sheet:not(.hidden),.selection-dialog[open]';
+  function showField() {
+    const field = document.activeElement;
+    if (!field?.matches?.('input,select,textarea')) return;
+    const panel = field.closest('.sheet:not(.hidden)');
+    if (!panel) return;
+    const box = panel.getBoundingClientRect(),
+      at = field.getBoundingClientRect(),
+      top = box.top + 60, // room for the field's label
+      next = panel.querySelector('.es-nav:not(.es-off)'), // the Next button stays above the keyboard
+      bottom = Math.min(box.bottom - 24, next ? next.getBoundingClientRect().top - 12 : Infinity);
+    if (at.top < top) panel.scrollTop -= top - at.top;
+    else if (at.bottom > bottom) panel.scrollTop += Math.min(at.bottom - bottom, at.top - top);
+  }
+  let wasOpen = false;
+  function fit() {
+    if (view.scale > 1.05) return; // zoomed in with two fingers, not a keyboard
+    const hidden = Math.max(0, Math.round(window.innerHeight - view.height - view.offsetTop)),
+      open = hidden > 100 && Boolean(document.querySelector(PANELS));
+    root.classList.toggle('keyboard-open', open);
+    if (open) {
+      root.style.setProperty('--keyboard', `${hidden}px`);
+      root.style.setProperty('--visible-height', `${Math.round(view.height)}px`);
+    }
+    if (open && !wasOpen) requestAnimationFrame(showField);
+    wasOpen = open;
+  }
+  view.addEventListener('resize', () => {
+    fit();
+    requestAnimationFrame(showField);
+  });
+  view.addEventListener('scroll', fit);
+  document.addEventListener('focusin', () => {
+    if (wasOpen) requestAnimationFrame(showField);
+  });
 })();

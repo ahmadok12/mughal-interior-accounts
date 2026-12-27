@@ -1748,17 +1748,10 @@ const SIZE_FIELDS = [
   ['depth', 'Depth', 'inch'],
 ];
 const SIZE_UNITS = ['ft', 'cm', 'inch'];
-// Numbers 1-100 are offered; any other number (2.5, 210) can be typed in the search box.
 function sizeFieldsHtml(size = {}) {
-  if (!$('#sizeNumbers')) {
-    const list = document.createElement('datalist');
-    list.id = 'sizeNumbers';
-    list.innerHTML = Array.from({ length: 100 }, (_, i) => `<option value="${i + 1}"></option>`).join('');
-    document.body.append(list);
-  }
   return SIZE_FIELDS.map(([key, label, unit]) => {
     const chosen = size?.[`${key}_unit`] || unit;
-    return `<div class="size-field wide"><span class="size-label">${label}</span><input data-size="${key}" list="sizeNumbers" inputmode="decimal" autocomplete="off" data-allow-custom="true" aria-label="${label}" placeholder="Select" value="${esc(size?.[key] ?? '')}"><select data-size-unit="${key}" aria-label="${label} unit">${SIZE_UNITS.map((u) => `<option value="${u}"${u === chosen ? ' selected' : ''}>${u}</option>`).join('')}</select></div>`;
+    return `<div class="size-field wide"><span class="size-label">${label}</span><input data-size="${key}" inputmode="decimal" autocomplete="off" aria-label="${label}" value="${esc(size?.[key] ?? '')}"><select data-size-unit="${key}" aria-label="${label} unit">${SIZE_UNITS.map((u) => `<option value="${u}"${u === chosen ? ' selected' : ''}>${u}</option>`).join('')}</select></div>`;
   }).join('');
 }
 // Returns null when nothing is filled in. Throws when a measurement is not a number above zero.
@@ -2698,8 +2691,21 @@ function viewQuote(id) {
     files: r.attachments || [],
   });
 }
-// What the customer still owes on this project or order today, after payments received.
-const balanceLabel = () => `<span>Outstanding balance</span><small>As of ${esc(date(today()))}</small>`;
+// Under an invoice total: total - paid = outstanding, for this project or order, as of today.
+// `previous` is what was already owed before the project was added to the app.
+function paymentRows({ total, balance, previous = 0 }) {
+  const paid = total + previous - balance,
+    credit = balance < 0;
+  return [
+    ...(previous ? [['<span>Previous balance</span>', money(previous), 'document-paid']] : []),
+    ['<span>Total paid</span>', `${paid > 0 ? '− ' : ''}${money(paid)}`, 'document-paid'],
+    [
+      `<span>${credit ? 'Customer credit' : 'Outstanding payment'}</span><small>As of ${esc(date(today()))}</small>`,
+      money(Math.abs(balance)),
+      'document-balance',
+    ],
+  ];
+}
 function invoiceDocument(r) {
   const job = project(r.project_id);
   if (!job) return '';
@@ -2713,7 +2719,7 @@ function invoiceDocument(r) {
         (change.entry_type === 'scope_decrease' ? -1 : 1) * Number(change.amount),
       ]),
     ];
-  return `<article class="detail-card pdf-document invoice-document project-invoice-document">${projectDocumentHeader('PROJECT INVOICE', r.invoice_number, job, r.invoice_date)}${quoteSizesTable(job)}<section class="document-table"><div class="document-table-head"><span>Type</span><span>Project scope</span><span>Amount</span></div>${lines.map(([type, scope, amount]) => `<div class="document-table-row"><span>${esc(type)}</span><span>${esc(scope || '')}</span><strong class="${amount < 0 ? 'negative' : ''}">${amount < 0 ? '− ' : ''}${money(Math.abs(amount))}</strong></div>`).join('')}<div class="document-total"><span>Invoice total</span><strong>${money(metric.revised)}</strong></div><div class="document-total document-balance"><div>${balanceLabel()}</div><strong>${money(projectBalance(job))}</strong></div></section>${documentFooter(
+  return `<article class="detail-card pdf-document invoice-document project-invoice-document">${projectDocumentHeader('PROJECT INVOICE', r.invoice_number, job, r.invoice_date)}${quoteSizesTable(job)}<section class="document-table"><div class="document-table-head"><span>Type</span><span>Project scope</span><span>Amount</span></div>${lines.map(([type, scope, amount]) => `<div class="document-table-row"><span>${esc(type)}</span><span>${esc(scope || '')}</span><strong class="${amount < 0 ? 'negative' : ''}">${amount < 0 ? '− ' : ''}${money(Math.abs(amount))}</strong></div>`).join('')}<div class="document-total"><span>Invoice total</span><strong>${money(metric.revised)}</strong></div>${paymentRows({ total: metric.revised, balance: projectBalance(job), previous: metric.openingReceivable }).map(([label, value, name]) => `<div class="document-total ${name}"><div>${label}</div><strong>${value}</strong></div>`).join('')}</section>${documentFooter(
     [
       ['Payment terms', job.payment_terms],
       ['Other details', job.notes],
@@ -2903,7 +2909,7 @@ function orderInvoiceDocument(order) {
     subtotal =
       order.subtotal ??
       lines.reduce((sum, line) => sum + Number(line.amount ?? Number(line.quantity) * Number(line.rate)), 0);
-  return `<article class="detail-card pdf-document invoice-document order-invoice-document">${businessDocumentHeader('ORDER INVOICE')}<section class="document-meta"><div><small>CUSTOMER</small><b>${esc(order.customer_name)}</b><span>${esc(order.customer_phone || '')}</span></div><div><small>ORDER</small><b>${esc(order.order_number)}</b></div><div><small>DATE</small><b>${esc(date(invoice?.invoice_date || order.order_date))}</b></div><div><small>INVOICE NO.</small><b>${esc(invoice?.invoice_number || order.order_number)}</b></div></section><div class="order-document-table"><table class="order-invoice-table"><thead><tr><th>Item / details</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${lines.map((line) => `<tr><td><b>${esc(line.item_name)}</b>${line.size ? `<small class="line-size">${sizeLine(line.size)}</small>` : ''}<small>${esc(line.details || '')}</small></td><td class="numeric">${qty(line.quantity)}</td><td class="numeric">${money(line.rate)}</td><td class="numeric">${money(line.amount ?? Number(line.quantity) * Number(line.rate))}</td></tr>`).join('')}</tbody></table></div><dl class="order-document-totals"><div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div><div><dt>Discount</dt><dd class="negative">${Number(order.discount) > 0 ? '− ' : ''}${money(order.discount)}</dd></div><div class="invoice-grand-total"><dt>Grand total</dt><dd>${money(order.amount)}</dd></div><div class="document-balance"><dt>${balanceLabel()}</dt><dd>${money(orderDue(order))}</dd></div></dl>${attachmentsBlock(order.attachments)}${disclaimerFooter()}</article>`;
+  return `<article class="detail-card pdf-document invoice-document order-invoice-document">${businessDocumentHeader('ORDER INVOICE')}<section class="document-meta"><div><small>CUSTOMER</small><b>${esc(order.customer_name)}</b><span>${esc(order.customer_phone || '')}</span></div><div><small>ORDER</small><b>${esc(order.order_number)}</b></div><div><small>DATE</small><b>${esc(date(invoice?.invoice_date || order.order_date))}</b></div><div><small>INVOICE NO.</small><b>${esc(invoice?.invoice_number || order.order_number)}</b></div></section><div class="order-document-table"><table class="order-invoice-table"><thead><tr><th>Item / details</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${lines.map((line) => `<tr><td><b>${esc(line.item_name)}</b>${line.size ? `<small class="line-size">${sizeLine(line.size)}</small>` : ''}<small>${esc(line.details || '')}</small></td><td class="numeric">${qty(line.quantity)}</td><td class="numeric">${money(line.rate)}</td><td class="numeric">${money(line.amount ?? Number(line.quantity) * Number(line.rate))}</td></tr>`).join('')}</tbody></table></div><dl class="order-document-totals"><div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div><div><dt>Discount</dt><dd class="negative">${Number(order.discount) > 0 ? '− ' : ''}${money(order.discount)}</dd></div><div class="invoice-grand-total"><dt>Grand total</dt><dd>${money(order.amount)}</dd></div>${paymentRows({ total: Number(order.amount || 0), balance: orderDue(order) }).map(([label, value, name]) => `<div class="${name}"><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>${attachmentsBlock(order.attachments)}${disclaimerFooter()}</article>`;
 }
 function viewOrderInvoice(id) {
   const order = walkInOrder(id),

@@ -60,8 +60,15 @@ test('the downloadable order invoice contains the same complete branded preview'
 test('project and order invoices show what is still owed, matching the app balances',t=>{
   const h=setup(t);h.run("state.walkInEntries=[{id:'we-1',walk_in_order_id:'order-1',entry_type:'receipt',amount:1000},{id:'we-2',walk_in_order_id:'order-1',entry_type:'expense',amount:700},{id:'we-3',walk_in_order_id:'other',entry_type:'receipt',amount:9000}];state.payments=state.payments.filter(p=>p.id!=='receipt-3')");
   const order=documentFor(h,h.order()).querySelector('.document-balance'),project=documentFor(h,h.project()).querySelector('.document-balance');
-  assert.match(order.textContent,/Outstanding balance.*As of/s);assert.match(order.querySelector('dd').textContent,/13,500/);
-  assert.match(project.textContent,/Outstanding balance.*As of/s);assert.match(project.querySelector('strong').textContent,/45,000/);
+  assert.match(order.textContent,/Outstanding payment.*As of/s);assert.match(order.querySelector('dd').textContent,/13,500/);
+  assert.match(project.textContent,/Outstanding payment.*As of/s);assert.match(project.querySelector('strong').textContent,/45,000/);
+  const lines=html=>Array.from(documentFor(h,html).querySelectorAll('.document-paid,.document-balance'),x=>x.textContent.replace(/As of.*2026|As of [^R]*/,'').trim());
+  assert.deepEqual(lines(h.order()),['Total paid− Rs. 1,000','Outstanding paymentRs. 13,500']);
+  assert.deepEqual(lines(h.project()),['Total paid− Rs. 60,000','Outstanding paymentRs. 45,000']);
+  h.run("Object.assign(state.projects[0],{opening_invoice_amount:50000,opening_received_amount:20000,opening_balance_receivable:30000})");
+  assert.deepEqual(lines(h.project()),['Previous balanceRs. 30,000','Total paid− Rs. 60,000','Outstanding paymentRs. 75,000']);
+  h.run("Object.assign(state.projects[0],{opening_invoice_amount:0,opening_received_amount:0,opening_balance_receivable:0,original_contract_amount:50000})");
+  assert.deepEqual(lines(h.project()),['Total paid− Rs. 60,000','Customer creditRs. 5,000']);
   assert.equal(documentFor(h,h.quote()).querySelector('.document-balance'),null);
 });
 test('saved PDFs are named after the customer',async t=>{

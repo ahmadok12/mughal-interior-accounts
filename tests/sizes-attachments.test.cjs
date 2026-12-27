@@ -19,7 +19,7 @@ test('add size shows the item list and three measurements with the right default
   const row = h.d.querySelector('#quoteSizes .size-line');
   assert.deepEqual(Array.from(row.querySelector('[data-size-item]').options, (o) => o.textContent), ['Select item', 'Wooden Door', 'Wardrobe']);
   assert.deepEqual(Array.from(row.querySelectorAll('[data-size-unit]'), (s) => s.value), ['ft', 'ft', 'inch']);
-  assert.equal(h.d.querySelectorAll('#sizeNumbers option').length, 100);
+  assert.ok(Array.from(row.querySelectorAll('[data-size]')).every((x) => x.tagName === 'INPUT' && !x.hasAttribute('list') && x.inputMode !== 'none'), 'measurements are typed');
   assert.deepEqual(h.json('readQuoteSizes()'), [], 'an empty row is ignored');
   row.querySelector('[data-size="height"]').value = '7';
   assert.throws(() => h.run('readQuoteSizes()'), /Choose an item/);
