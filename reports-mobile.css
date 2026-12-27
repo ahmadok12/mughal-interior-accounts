@@ -56,7 +56,7 @@
 .report-empty{padding:34px 18px;border-radius:18px;background:#fff;box-shadow:var(--shadow);text-align:center}
 .report-empty b,.report-empty span{display:block}
 .report-empty b{font-size:15px}.report-empty span{margin-top:5px;color:var(--muted);font-size:12px}
-.report-print-document{position:fixed;left:-10000px;top:0;width:1050px;padding:36px;background:#fff;color:#222;font-family:Inter,Arial,sans-serif}
+.report-print-document{position:fixed;left:-10000px;top:0;width:1050px;padding:36px 36px 0;background:#fff;color:#222;font-family:Inter,Arial,sans-serif}
 .report-print-head{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;margin-bottom:22px;padding-bottom:16px;border-bottom:3px solid #222}
 .report-print-head img{width:130px;height:74px;object-fit:contain;mix-blend-mode:multiply}
 .report-print-head h1{margin:0 0 5px;font-size:28px}.report-print-head p{margin:3px 0;color:#555;font-size:13px}
@@ -67,7 +67,7 @@
 .report-print-document .report-table td b{font-size:13px}
 .report-print-document .report-table td small{font-size:11px}
 .report-print-document .report-table .number{font-size:13px}
-.report-print-document.statement-print{width:730px;padding:18px}
+.report-print-document.statement-print{width:730px;padding:18px 18px 0}
 .statement-print .project-statement{padding:0;border-radius:0}
 .statement-print .statement-table{min-width:0;width:100%;table-layout:fixed;font-size:13px}
 .statement-print .statement-table th{font-size:12px}

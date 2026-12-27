@@ -95,3 +95,19 @@ test('the PDF maker is given only the document, not every hidden screen',t=>{
     const skip=h.run('detailPdfOptions().html2canvas.ignoreElements');assert.equal(skip(h.w.document.getElementById('app')),true);assert.equal(skip(h.w.document.querySelector('.html2pdf__overlay')),false);assert.equal(skip(h.w.document.getElementById('inside')),false);assert.equal(skip(h.w.document.body),false);assert.equal(skip(h.w.document.head),false);
   }
 });
+test('single order, project and supplier statements export upright with one heading; other reports stay wide',async t=>{
+  const h=setup(t),d=h.w.document;h.run(require('node:fs').readFileSync(require('node:path').join(__dirname,'../i18n-strings.js'),'utf8'));h.run(require('node:fs').readFileSync(require('node:path').join(__dirname,'../i18n.js'),'utf8'));
+  let options,node;h.w.html2pdf=()=>({set(o){options=o;return this;},from(n){node=n;return this;},async save(){}});
+  const save=async(type,scope,select,id)=>{
+    d.querySelector(`[data-open-report="${type}"]`).click();if(scope)d.querySelector(`[data-report-scope="${scope}"]`).click();
+    if(select){const s=d.querySelector(select);s.value=id;s.dispatchEvent(new h.w.Event('change'));}
+    d.querySelector('#reportAllDatesBtn').click();d.querySelector('#reportPdfBtn').click();await new Promise(r=>setImmediate(r));
+  };
+  for(const args of [['customerStatement','orders','#reportOrder','order-1'],['customerStatement','projects','#reportProject','project-1'],['supplierStatement','','#reportSupplier','s1']]){
+    await save(...args);
+    assert.equal(options.jsPDF.orientation,'portrait',args.join());assert.ok(node.classList.contains('statement-print'));
+    assert.equal(node.querySelector('.report-print-head'),null,'no second heading');assert.equal(node.querySelectorAll('.statement-heading').length,1);
+    assert.equal(node.querySelector('.business-whatsapp small').textContent,'WhatsApp');
+  }
+  await save('customerStatement');assert.equal(options.jsPDF.orientation,'landscape');assert.ok(node.querySelector('.report-print-head'));
+});

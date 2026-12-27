@@ -213,6 +213,7 @@ Bank / cash account | بینک، کیش اکاؤنٹ | Bank / cash account
 Select bank / cash account | بینک، کیش اکاؤنٹ منتخب کریں | Bank / cash account chunein
 All Dates | سب تاریخیں | Sab dates
 Download PDF | پی ڈی ایف | PDF
+WhatsApp | واٹس ایپ | WhatsApp
 Share on WhatsApp | واٹس ایپ | WhatsApp
 Purchasing | خریداری | Khareedari
 Labour | لیبر | Labour

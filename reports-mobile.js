@@ -1760,8 +1760,10 @@
       customer = reportCustomer();
     return customer ? safeName(withCustomer(customer, name)) : name;
   }
+  // Statements for one project, order or supplier carry their own heading and print on an upright page.
+  const isStatementDocument = () => $('#reportContent').innerHTML.includes('class="project-statement"');
   function reportPdfDocument() {
-    const statement = Boolean(statementProject()),
+    const statement = isStatementDocument(),
       node = document.createElement('div');
     node.className = 'report-print-document' + (statement ? ' statement-print' : '');
     const header = statement
@@ -1773,7 +1775,7 @@
     return node;
   }
   function reportPdfOptions() {
-    const statement = Boolean(statementProject());
+    const statement = isStatementDocument();
     return {
       margin: 8,
       filename: `${reportFileName()}.pdf`,
