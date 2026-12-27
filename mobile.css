@@ -104,7 +104,7 @@ main{padding:2px 17px 30px}
 .back{width:39px;height:39px;border:0;border-radius:50%;background:#fff;color:var(--ink);font-size:20px;box-shadow:var(--shadow)}
 .button{min-height:50px;padding:12px 18px;border:0;border-radius:15px;background:var(--ink-2);color:#fff;font-size:13px;font-weight:780;box-shadow:0 8px 20px rgba(25,27,26,.13)}
 .button.primary,.button.secondary{background:linear-gradient(145deg,#292c2a,#151716);color:#fff;border:0}
-.button.primary:hover,.button.secondary:hover{background:var(--green)}
+.button.primary:hover{background:var(--green)}
 .button.block{width:100%}
 .button:disabled,.button.processing{background:#aaaead!important;color:#e8e9e8!important;box-shadow:none!important;cursor:wait}
 .search{height:50px;display:flex;align-items:center;gap:10px;margin:13px 0;padding:0 15px;border:0;border-radius:16px;background:#fff;box-shadow:var(--shadow)}
@@ -350,3 +350,7 @@ main{padding:2px 17px 30px}
 #invoiceEditPrices{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 #invoiceEditPrices .button{flex:1;min-height:44px;padding:8px 12px;font-size:13px}
 .quote-prices:has(#invoiceEditPrices:empty){display:none}
+.quote-item-material{display:flex!important;align-items:center;gap:9px;min-height:40px;font-size:14px}
+.quote-item-material input{width:20px!important;height:20px!important;min-height:0!important;padding:0!important;margin:0;accent-color:#2a6450}
+#quoteItemsTotal{margin-bottom:10px}
+#quoteItemsTotal .grand-total{padding-top:0;border-top:0}

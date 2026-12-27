@@ -166,7 +166,7 @@
     quoteForm: {
       steps: [
         { q: 'Which project is this quote for?', short: 'Project', f: '#quoteProjectSearch' },
-        { q: 'Any sizes to add? (optional)', short: 'Sizes', f: '#addQuoteSize', with: ['#quoteSizes'],
+        { q: 'What items are in this quote? (optional)', short: 'Items', f: '#addQuoteSize', with: ['#quoteSizes'],
           summary: (form) => sizeSummary(form) },
         { q: 'What is included in the work?', short: 'Work', f: '#quoteDetails' },
         { q: 'When will the work happen?', short: 'Dates', f: '#quoteStart', with: ['#quoteEnd'],
@@ -177,7 +177,7 @@
             .filter(([, sel]) => form.querySelector(sel).value).map(([label, sel]) => `${label} ${amountText(form.querySelector(sel).value)}`).join(' · ') },
         { q: 'Payment terms and other details', short: 'Terms', f: '#quotePaymentTerms', with: ['#quoteNotes'] },
       ],
-      review: ['[data-attachments]'],
+      review: [],
     },
     orderInvoiceForm: {
       steps: [
@@ -195,7 +195,7 @@
           },
         },
       ],
-      review: ['#orderInvoiceDate', '[data-attachments]'],
+      review: ['#orderInvoiceDate'],
     },
 
     // ---------- Sprint 4: adding records. Required answers are asked; optional details sit on the review. ----------
@@ -273,7 +273,8 @@
     const names = Array.from(form.querySelectorAll('[data-size-item]'))
       .map((sel) => (sel.value ? sel.selectedOptions[0].textContent.trim() : ''))
       .filter(Boolean);
-    return names.join(', ');
+    const total = form.querySelector('#quoteItemsGrandTotal')?.textContent;
+    return names.length ? `${names.join(', ')}${total && total !== 'Rs. 0' ? ` · ${total}` : ''}` : '';
   }
 
   const flows = new Map();
@@ -384,7 +385,7 @@
         else row.addEventListener('click', () => go(flow, i));
         summary.append(row);
       });
-      const reviewUnits = (config.review || []).map((s) => unitOf(form, s)).filter(Boolean);
+      const reviewUnits = (config.review || []).concat('[data-attachments]').map((s) => unitOf(form, s)).filter(Boolean);
       const notes = Array.from(form.querySelectorAll(':scope > .note'));
       showOnly(flow, reviewUnits.concat(notes), true);
       nav.classList.add('es-off');

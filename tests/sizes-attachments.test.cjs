@@ -11,7 +11,7 @@ function setup(t) {
   h.json = (code) => JSON.parse(h.run(`JSON.stringify(${code})`));
   return h;
 }
-test('add size shows the item list and three measurements with the right default units', (t) => {
+test('add item shows the item list and three measurements with the right default units', (t) => {
   const h = setup(t);
   h.run("openQuote('project-1')");
   assert.equal(h.d.querySelectorAll('#quoteSizes .size-line').length, 0, 'optional: nothing until Add size');
@@ -24,7 +24,7 @@ test('add size shows the item list and three measurements with the right default
   row.querySelector('[data-size="height"]').value = '7';
   assert.throws(() => h.run('readQuoteSizes()'), /Choose an item/);
   row.querySelector('[data-size-item]').value = 'i1';
-  assert.deepEqual(h.json('readQuoteSizes()'), [{ order_item_id: 'i1', item_name: 'Wooden Door', height: 7, height_unit: 'ft' }]);
+  assert.deepEqual(h.json('readQuoteSizes()'), [{ order_item_id: 'i1', item_name: 'Wooden Door', height: 7, height_unit: 'ft', with_material: false }]);
   row.querySelector('[data-size="width"]').value = 'abc';
   assert.throws(() => h.run('readQuoteSizes()'), /Width must be a number/);
   row.querySelector('[data-remove-size]').click();
@@ -33,7 +33,7 @@ test('add size shows the item list and three measurements with the right default
 test('saved sizes come back when editing, even if the item was later removed', (t) => {
   const h = setup(t);
   h.run("state.projects[0].quote_sizes=[door];state.orderItems=[];openQuote('project-1')");
-  assert.deepEqual(h.json('readQuoteSizes()'), [DOOR]);
+  assert.deepEqual(h.json('readQuoteSizes()'), [{ ...DOOR, with_material: false }]);
 });
 test('order lines ask for a size only after an item is chosen, before details', (t) => {
   const h = setup(t);
@@ -88,4 +88,61 @@ test('attachments go to R2 when the Worker address is set, and older Supabase fi
     ['GET', 'https://files.example.workers.dev/b/1.jpg'],
     ['GET', '/storage/v1/object/authenticated/job-attachments/b/1.jpg'],
   ]);
+});
+
+function priced(t) {
+  const h = setup(t);
+  h.saves = h.w.saves = [];
+  h.run("store.persist=()=>{};store.save=async(table,row)=>{saves.push([table,row]);const list={projects:state.projects,invoices:state.invoices}[table];return {...list.find(r=>r.id===row.id),...row}}");
+  h.add = (item, count, rate, material) => {
+    h.d.getElementById('addQuoteSize').click();
+    const row = [...h.d.querySelectorAll('#quoteSizes .size-line')].at(-1);
+    row.querySelector('[data-size-item]').value = item;
+    row.querySelector('[data-quote-qty]').value = count;
+    row.querySelector('[data-quote-rate]').value = rate;
+    row.querySelector('[data-quote-material]').checked = material;
+    row.querySelector('[data-quote-rate]').dispatchEvent(new h.w.Event('input', { bubbles: true }));
+    return row;
+  };
+  h.save = async () => { h.d.getElementById('quoteForm').dispatchEvent(new h.w.Event('submit', { cancelable: true, bubbles: true })); await new Promise((r) => setTimeout(r, 30)); };
+  h.hidden = (sel) => h.d.querySelector(sel).closest('.hidden') !== null;
+  return h;
+}
+test('quote items with rates give line totals, a grand total, and the quote price', async (t) => {
+  const h = priced(t);
+  h.run("Object.assign(state.projects[0],{status:'Pending',price_with_material:null,price_without_material:null});openQuote('project-1')");
+  assert.ok(h.hidden('#quoteItemsGrandTotal'), 'no total before an item is added');
+  const first = h.add('i1', '2', '15000', true);
+  assert.equal(first.querySelector('[data-quote-total]').value, 'Rs. 30,000');
+  h.add('i2', '1.5', '10000', false);
+  assert.equal(h.d.getElementById('quoteItemsGrandTotal').textContent, 'Rs. 45,000');
+  assert.ok(h.hidden('#quoteWithMaterial'), 'the typed price is not asked for');
+  await h.save();
+  const row = h.saves[0][1];
+  assert.deepEqual([row.price_with_material, row.price_without_material, row.pricing_mode], [45000, null, 'with_material']);
+  const doc = h.d.querySelector('#detailBody .quote-document');
+  assert.deepEqual(Array.from(doc.querySelectorAll('.order-invoice-table tbody tr'), (r) => Array.from(r.cells, (c) => c.textContent)), [['Wooden DoorWith material', '2', 'Rs. 15,000', 'Rs. 30,000'], ['WardrobeWithout material', '1.5', 'Rs. 10,000', 'Rs. 15,000']]);
+  assert.match(doc.querySelector('.invoice-grand-total').textContent, /45,000/);
+  assert.equal(doc.querySelector('.document-table strong'), null, 'the price is printed once');
+  h.run("closeSheets(true);openQuote('project-1')");
+  assert.equal(h.d.querySelector('[data-quote-material]').checked, true);
+  assert.equal(h.d.getElementById('quoteItemsGrandTotal').textContent, 'Rs. 45,000');
+});
+test('changing items on an approved quote moves the invoice, and the invoice prints the items', async (t) => {
+  const h = priced(t);
+  h.run("Object.assign(state.projects[0],{status:'Approved',contract_type:'with_material',price_with_material:100000,original_contract_amount:100000});state.entries=[];openQuote('project-1')");
+  h.add('i1', '3', '40000', false);
+  await h.save();
+  assert.equal(h.run('state.projects[0].original_contract_amount'), 120000);
+  const view = () => { const n = h.d.createElement('div'); n.innerHTML = h.project(); return n; };
+  assert.match(view().querySelector('.order-invoice-table').textContent, /40,000/);
+  h.run('state.projects[0].original_contract_amount=90000');
+  assert.doesNotMatch(view().querySelector('.order-invoice-table').textContent, /40,000/, 'rates are left out when the invoice amount was changed separately');
+});
+test('rates must be on every item or on none', (t) => {
+  const h = priced(t);
+  h.run("openQuote('project-1')");
+  h.add('i1', '1', '500', false);
+  h.add('i2', '1', '', false).querySelector('[data-size="height"]').value = '3';
+  assert.throws(() => h.run('readQuoteSizes()'), /every item, or to none/);
 });

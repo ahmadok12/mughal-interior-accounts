@@ -1002,6 +1002,25 @@ Quote saved. The invoice amount did not change. Open the invoice and tap Edit to
 Total paid | کل ادا شدہ | Kul ada shuda
 Outstanding payment | باقی ادائیگی | Baqi adaigi
 Previous balance | پچھلا بقایا | Pichla baqaya
+Edit purchase | خریداری میں ترمیم | Khareedari mein tarmeem
+Edit cash purchase | نقد خریداری میں ترمیم | Naqd khareedari mein tarmeem
+Edit purchase payment | سپلائر ادائیگی میں ترمیم | Supplier payment mein tarmeem
+Edit cash withdrawal | نقد رقم نکالنے میں ترمیم | Cash withdrawal mein tarmeem
+Edit cash deposit | نقد جمع کرانے میں ترمیم | Cash deposit mein tarmeem
+Edit bank transfer | بینک ٹرانسفر میں ترمیم | Bank transfer mein tarmeem
+Purchase updated. | خریداری اپ ڈیٹ ہو گئی۔ | Khareedari update ho gayi.
+Supplier payment updated. | سپلائر ادائیگی اپ ڈیٹ ہو گئی۔ | Supplier payment update ho gayi.
+Bank entry updated. | بینک اندراج اپ ڈیٹ ہو گیا۔ | Bank entry update ho gayi.
+Saving changes… | تبدیلیاں محفوظ ہو رہی ہیں… | Tabdeeliyan save ho rahi hain…
+An account of this entry was removed, so it cannot be edited. | اس اندراج کا اکاؤنٹ ہٹا دیا گیا ہے، اس لیے ترمیم نہیں ہو سکتی۔ | Is entry ka account hata diya gaya hai, is liye tarmeem nahin ho sakti.
+The entry is saved, but its attachments are not. Open the entry, tap Edit and add them again. | اندراج محفوظ ہو گیا لیکن فائلیں نہیں۔ اندراج کھولیں، ترمیم دبائیں اور دوبارہ لگائیں۔ | Entry save ho gayi lekin attachments nahin. Entry kholein, Edit dabayein aur dobara lagayein.
+Quote item | کوٹیشن آئٹم | Quotation item
+Remove item | آئٹم ہٹائیں | Item hatayein
+Quote total | کوٹیشن کی کل رقم | Quotation ki kul raqam
+What items are in this quote? (optional) | اس کوٹیشن میں کون سے آئٹم ہیں؟ (اختیاری) | Is quotation mein kaun se items hain? (ikhtiyari)
+Choose an item, and add its rate or a measurement. | آئٹم منتخب کریں اور اس کا ریٹ یا ناپ درج کریں۔ | Item chunein aur us ka rate ya naap darj karein.
+Enter a quantity and rate above zero for each item. | ہر آئٹم کی مقدار اور ریٹ صفر سے زیادہ درج کریں۔ | Har item ki miqdaar aur rate zero se zyada darj karein.
+Add a rate to every item, or to none of them. | ہر آئٹم کا ریٹ درج کریں، یا کسی کا بھی نہیں۔ | Har item ka rate darj karein, ya kisi ka bhi nahin.
 Your PDF is ready | آپ کی پی ڈی ایف تیار ہے | Aap ki PDF tayyar hai
 Tap below to send it. | بھیجنے کے لیے نیچے دبائیں۔ | Bhejne ke liye neeche dabayein.
 Returnable from this job | اس کام سے قابلِ واپسی | Is kaam se qabil-e-wapsi

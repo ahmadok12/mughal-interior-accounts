@@ -701,7 +701,10 @@ class Store {
     return response.blob();
   }
   async rpc(name, payload) {
-    return this.request(`/rest/v1/rpc/${name}`, { method: 'POST', body: JSON.stringify(payload) });
+    const save = () => this.request(`/rest/v1/rpc/${name}`, { method: 'POST', body: JSON.stringify(payload) }),
+      form = getActiveEntrySheet()?.querySelector('form')?.id;
+    // Voucher forms save their attachments with the entry; every other call goes straight through.
+    return isSaving && VOUCHERS[form] && vouchersReady() ? saveVoucher(form, save) : save();
   }
 }
 const store = new Store();
@@ -791,6 +794,7 @@ function openSheet(id) {
   sheet.classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   if (sheet?.querySelector('form')) {
+    openVoucherAttachments(sheet.querySelector('form').id);
     activeEntrySheet = sheet;
     activeSheetSnapshot = captureSheetSnapshot(sheet);
     queueMicrotask(() => {
@@ -1498,7 +1502,8 @@ function openQuote(id = '') {
   $('#quoteNotes').value = r?.notes || '';
   $('#quoteSizes').innerHTML = '';
   $('#quoteSizesWrap').classList.toggle('hidden', !extrasReady());
-  (r?.quote_sizes || []).forEach(addQuoteSize);
+  (r?.quote_sizes || []).forEach((item) => addQuoteSize(item));
+  recalcQuoteItems();
   openAttachmentDraft('quote', r?.attachments);
   $('#quoteSheetTitle').textContent = r?.quote_created ? 'Edit quote' : 'Add quote';
   openSheet('#quoteSheet');
@@ -1698,8 +1703,8 @@ function openInvoiceEdit(id) {
   $('#invoiceEditTerms').value = job.payment_terms || '';
   $('#invoiceEditNotes').value = job.notes || '';
   $('#invoiceEditPrices').innerHTML = [
-    ['With material', job.price_with_material],
-    ['Without material', job.price_without_material],
+    [itemsPriced(job.quote_sizes) ? 'Quote total' : 'With material', job.price_with_material],
+    [itemsPriced(job.quote_sizes) ? 'Quote total' : 'Without material', job.price_without_material],
   ]
     .filter(([, price]) => Number(price) > 0)
     .map(
@@ -1780,6 +1785,11 @@ const sizeLine = (size) =>
   SIZE_FIELDS.filter(([key]) => size?.[key])
     .map(([key, label]) => `<span class="size-part"><span>${label}</span> <span>${sizeValue(size, key)}</span></span>`)
     .join('');
+// Quote items: an item with optional measurements, and optional quantity and rate. Once any item has
+// a rate, the quote price is the items' grand total; without rates the price is typed in by hand.
+const itemsPriced = (items) => Boolean(items?.some((item) => Number(item.rate) > 0));
+const itemsTotal = (items) =>
+  Math.round((items || []).reduce((sum, item) => sum + lineAmount(item.qty, item.rate), 0) * 100) / 100;
 function addQuoteSize(data = {}) {
   if (!state.orderItems.length && !data.order_item_id) {
     toast('Add items in the Orders tab first.');
@@ -1789,22 +1799,55 @@ function addQuoteSize(data = {}) {
     listed = state.orderItems.some((item) => item.id === data.order_item_id);
   row.className = 'invoice-line size-line';
   // An item removed from the Orders tab later still shows on the quotes that used it.
-  row.innerHTML = `<div class="invoice-line-head"><b>Size</b><button class="remove-line" type="button" data-remove-size aria-label="Remove size">×</button></div><div class="invoice-line-grid"><label class="wide">Item<select data-size-item>${invoiceItemOptions(data.order_item_id || '')}${data.order_item_id && !listed ? `<option value="${esc(data.order_item_id)}" selected>${esc(data.item_name || '')}</option>` : ''}</select></label>${sizeFieldsHtml(data)}</div>`;
+  row.innerHTML = `<div class="invoice-line-head"><b>Quote item</b><button class="remove-line" type="button" data-remove-size aria-label="Remove item">×</button></div><div class="invoice-line-grid"><label class="wide">Item<select data-size-item>${invoiceItemOptions(data.order_item_id || '')}${data.order_item_id && !listed ? `<option value="${esc(data.order_item_id)}" selected>${esc(data.item_name || '')}</option>` : ''}</select></label>${sizeFieldsHtml(data)}<label>Qty<input data-quote-qty type="number" min="0.001" step="0.001" inputmode="decimal" value="${numberInputValue(data.qty ?? 1)}"></label><label>Rate<input data-quote-rate type="number" min="0" step="0.01" inputmode="decimal" value="${numberInputValue(data.rate)}"></label><label class="wide">Total<input data-quote-total readonly tabindex="-1"></label><label class="wide quote-item-material"><input data-quote-material type="checkbox"${data.with_material ? ' checked' : ''}><span>With material</span></label></div>`;
   $('#quoteSizes').append(row);
+  recalcQuoteItems();
+}
+function recalcQuoteItems() {
+  const rows = $$('.size-line', $('#quoteSizes')).map((row) => {
+    const item = { qty: Number($('[data-quote-qty]', row).value), rate: Number($('[data-quote-rate]', row).value) };
+    $('[data-quote-total]', row).value = money(lineAmount(item.qty, item.rate));
+    return item;
+  });
+  $('#quoteItemsGrandTotal').textContent = money(itemsTotal(rows));
+  $('#quoteItemsTotal').classList.toggle('hidden', !rows.length);
+  // The items give the price, so the typed price fields are not needed.
+  const priced = itemsPriced(rows);
+  $('#quoteWithMaterial').closest('.form-row').classList.toggle('hidden', priced);
+  $('#quoteShowBoth').closest('label').classList.toggle('hidden', priced);
 }
 function readQuoteSizes() {
-  return $$('.size-line', $('#quoteSizes')).flatMap((row) => {
+  const items = $$('.size-line', $('#quoteSizes')).flatMap((row) => {
     const item = $('[data-size-item]', row),
-      size = readSize(row);
-    if (!item.value && !size) return []; // an empty row is ignored
-    if (!item.value || !size) throw new Error('Choose an item and at least one measurement for each size.');
-    return [{ order_item_id: item.value, item_name: item.selectedOptions[0].textContent.trim(), ...size }];
+      size = readSize(row),
+      rateText = $('[data-quote-rate]', row).value,
+      count = Number($('[data-quote-qty]', row).value),
+      rate = Number(rateText);
+    if (!item.value && !size && !rate) return []; // an empty row is ignored
+    if (!item.value || (!size && !rate)) throw new Error('Choose an item, and add its rate or a measurement.');
+    if (rate < 0 || (rate > 0 && !(count > 0))) throw new Error('Enter a quantity and rate above zero for each item.');
+    return [
+      {
+        order_item_id: item.value,
+        item_name: item.selectedOptions[0].textContent.trim(),
+        ...size,
+        ...(rate > 0 ? { qty: count, rate } : {}),
+        with_material: $('[data-quote-material]', row).checked,
+      },
+    ];
   });
+  if (itemsPriced(items) && items.some((item) => !item.rate)) throw new Error('Add a rate to every item, or to none of them.');
+  return items;
 }
-const quoteSizesTable = (job) =>
-  job.quote_sizes?.length
-    ? `<div class="order-document-table"><table class="order-invoice-table size-table"><thead><tr><th>Item</th>${SIZE_FIELDS.map(([, label]) => `<th>${label}</th>`).join('')}</tr></thead><tbody>${job.quote_sizes.map((size) => `<tr><td><b>${esc(size.item_name)}</b></td>${SIZE_FIELDS.map(([key]) => `<td class="numeric">${sizeValue(size, key) || '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
-    : '';
+const materialLabel = (item) => (item.with_material ? 'With material' : 'Without material');
+// `prices` is false on an invoice whose amount no longer equals the items' total.
+function quoteSizesTable(job, prices = true) {
+  const items = job.quote_sizes || [];
+  if (!items.length) return '';
+  if (prices && itemsPriced(items))
+    return `<div class="order-document-table"><table class="order-invoice-table"><thead><tr><th>Item / details</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${items.map((item) => `<tr><td><b>${esc(item.item_name)}</b>${sizeLine(item) ? `<small class="line-size">${sizeLine(item)}</small>` : ''}<small>${materialLabel(item)}</small></td><td class="numeric">${qty(item.qty)}</td><td class="numeric">${money(item.rate)}</td><td class="numeric">${money(lineAmount(item.qty, item.rate))}</td></tr>`).join('')}</tbody></table></div><dl class="order-document-totals quote-items-total"><div class="invoice-grand-total"><dt>Grand total</dt><dd>${money(itemsTotal(items))}</dd></div></dl>`;
+  return `<div class="order-document-table"><table class="order-invoice-table size-table"><thead><tr><th>Item</th>${SIZE_FIELDS.map(([, label]) => `<th>${label}</th>`).join('')}</tr></thead><tbody>${items.map((size) => `<tr><td><b>${esc(size.item_name)}</b>${size.with_material ? `<small>${materialLabel(size)}</small>` : ''}</td>${SIZE_FIELDS.map(([key]) => `<td class="numeric">${sizeValue(size, key) || '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
 
 // Files picked in a form wait here and are uploaded only when the form is saved.
 const attachmentDrafts = { quote: [], order: [] },
@@ -1824,8 +1867,60 @@ function renderAttachmentDraft(kind) {
 }
 function openAttachmentDraft(kind, saved) {
   attachmentDrafts[kind] = (saved || []).map((file) => ({ ...file, data: attachmentData.get(file.path) || file.data }));
-  attachmentWrap(kind).classList.toggle('hidden', !extrasReady());
+  attachmentWrap(kind).classList.toggle('hidden', !(VOUCHERS[kind] ? vouchersReady() : extrasReady()));
   renderAttachmentDraft(kind);
+}
+// ---------- Attachments on vouchers: purchases, payments, receipts, expenses, bank entries ----------
+// They need migration 20261227120000_edit_vouchers_and_attachments.sql. Until it is run, these
+// attachments and the new Edit buttons stay hidden.
+const vouchersReady = () => {
+  const rows = [...state.payments, ...state.purchaseBills];
+  return cloud && (!rows.length || rows.some((row) => 'attachments' in row));
+};
+const byId = (rows, id) => rows.find((row) => row.id === id);
+const editing = (form) => $(`#${form}`).dataset.editId;
+// For each form: where its attachments are kept, and the record being edited (if any).
+const VOUCHERS = {
+  receiptForm: { kind: 'payment', row: () => byId(state.payments, $('#receiptId').value) },
+  orderReceiptForm: { kind: 'payment', row: () => byId(state.payments, $('#orderReceiptId').value) },
+  purchaseForm: { kind: 'purchase', row: () => byId(state.purchaseBills, editing('purchaseForm')) },
+  purchasePaymentForm: { kind: 'payment', row: () => byId(state.payments, editing('purchasePaymentForm')) },
+  bankTransferForm: { kind: 'payment', row: () => byId(state.payments, editing('bankTransferForm')) },
+  bankingExpenseForm: { kind: 'payment', row: () => byId(state.payments, editing('bankingExpenseForm')) },
+  partnerDrawingForm: { kind: 'payment', row: () => byId(state.payments, $('#partnerDrawingId').value) },
+  payAdvanceForm: { kind: 'payment', row: () => byId(state.payments, $('#payAdvanceId').value) },
+  payWagesForm: { kind: 'wage', row: () => byId(state.labourWageSettlements, editing('payWagesForm')) },
+  expenseChargeForm: { kind: 'project_entry', row: () => byId(state.entries, editing('expenseChargeForm')) },
+  orderExpenseChargeForm: { kind: 'order_entry', row: () => byId(state.walkInEntries, editing('orderExpenseChargeForm')) },
+};
+// Detail screens that show their record's attachments.
+const VOUCHER_DETAILS = new Set([
+  'receipt', 'orderReceipt', 'purchase', 'purchasePayment', 'bankTransferEntry', 'bankingExpense',
+  'partnerDrawing', 'labourAdvance', 'labourWage', 'expenseCharge', 'orderExpense',
+]);
+Object.keys(VOUCHERS).forEach((id) => {
+  attachmentDrafts[id] = [];
+  const block = attachmentWrap('quote').cloneNode(true);
+  block.dataset.attachments = id;
+  $(`#${id} .form-actions`).before(block);
+});
+function openVoucherAttachments(formId) {
+  if (VOUCHERS[formId]) openAttachmentDraft(formId, VOUCHERS[formId].row()?.attachments);
+}
+// Runs a save together with its attachments. Files are uploaded first, so a failed upload saves nothing.
+async function saveVoucher(formId, save) {
+  const before = VOUCHERS[formId].row()?.attachments || [],
+    files = await saveAttachments(formId),
+    id = await save();
+  if (JSON.stringify(files.map((f) => f.path)) === JSON.stringify(before.map((f) => f.path))) return id;
+  const payload = { p_kind: VOUCHERS[formId].kind, p_id: id, p_attachments: files };
+  try {
+    await store.request('/rest/v1/rpc/set_voucher_attachments', { method: 'POST', body: JSON.stringify(payload) });
+  } catch {
+    // The entry itself is saved. Showing an error here would invite saving it twice.
+    alert('The entry is saved, but its attachments are not. Open the entry, tap Edit and add them again.');
+  }
+  return id;
 }
 const readAsDataUrl = (blob) =>
   new Promise((resolve, reject) => {
@@ -2296,6 +2391,7 @@ function openPurchase(mode = 'credit') {
   const cash = mode === 'cash',
     cashSupplier = state.suppliers.find((r) => r.name === 'Cash Purchase Supplier');
   $('#purchaseForm').reset();
+  $('#purchaseForm').dataset.editId = '';
   $('#purchaseMode').value = mode;
   $('#purchaseSupplier').innerHTML = options(
     cash ? (cashSupplier ? [cashSupplier] : []) : state.suppliers,
@@ -2325,7 +2421,11 @@ function openPurchase(mode = 'credit') {
 }
 function updatePurchasePaymentDue() {
   const supplierId = $('#purchasePaymentSupplier').value,
-    balance = supplierId ? supplierBalance(supplierId) : 0;
+    current = byId(state.payments, editing('purchasePaymentForm')),
+    // While editing, the money already in this payment can be used again.
+    balance = supplierId
+      ? supplierBalance(supplierId) + (current?.supplier_id === supplierId ? Number(current.amount) : 0)
+      : 0;
   $('#purchasePaymentDue').textContent = supplierId
     ? `${balance >= 0 ? 'Total outstanding balance' : 'Supplier credit'}: ${money(Math.abs(balance))}`
     : '';
@@ -2344,6 +2444,8 @@ function openPurchasePayment() {
     return;
   }
   $('#purchasePaymentForm').reset();
+  $('#purchasePaymentForm').dataset.editId = '';
+  $('#purchasePaymentSheet .sheet-head h2').textContent = 'Add purchase payment';
   $('#purchasePaymentDate').value = today();
   $('#purchasePaymentSupplier').innerHTML = options(
     payableSuppliers,
@@ -2495,7 +2597,7 @@ function updateTransferBalance() {
     ? `Available in ${from.name}: ${money(accountBalance(from.id))}`
     : 'Select the account money is leaving.';
 }
-async function openBankingTransfer(mode) {
+async function openBankingTransfer(mode, payment = null) {
   const banks = bankAccounts();
   if (!banks.length) {
     toast('Add a bank account first.');
@@ -2544,6 +2646,7 @@ async function openBankingTransfer(mode) {
     },
   }[mode];
   $('#bankTransferForm').reset();
+  $('#bankTransferForm').dataset.editId = '';
   $('#bankTransferMode').value = mode;
   $('#bankTransferDate').value = today();
   $('#bankTransferSheetTitle').textContent = config.title;
@@ -2563,6 +2666,7 @@ async function openBankingTransfer(mode) {
   if (config.from.length === 1) $('#bankTransferFrom').value = config.from[0].id;
   if (config.to.length === 1) $('#bankTransferTo').value = config.to[0].id;
   $('#bankTransferDetails').placeholder = config.details;
+  if (payment) fillBankTransferEdit(mode, payment);
   updateTransferBalance();
   openSheet('#bankTransferSheet');
 }
@@ -2612,6 +2716,13 @@ function setupDetail(
   $('#detailTitle').textContent = title;
   $('#detailBody').innerHTML = html;
   $('#detailActions').innerHTML = actions;
+  if (VOUCHER_DETAILS.has(type) && row.attachments?.length) {
+    files = row.attachments;
+    const card = $('#detailBody .detail-card'),
+      contact = $(':scope > .business-contact', card);
+    if (contact) contact.insertAdjacentHTML('beforebegin', attachmentsBlock(files));
+    else card.insertAdjacentHTML('beforeend', attachmentsBlock(files));
+  }
   loadDetailAttachments(files);
   const download = $('#detailActions [data-detail-download]');
   if (download)
@@ -2675,7 +2786,7 @@ function quoteDocument(r) {
       : r.pricing_mode === 'without_material'
         ? [['Without material', r.price_without_material]]
         : [['With material', r.price_with_material]];
-  return `<article class="detail-card pdf-document invoice-document quote-document">${projectDocumentHeader('PROJECT QUOTATION', r.project_number, r, r.quote_date)}${quoteSizesTable(r)}<section class="document-table"><div class="document-table-head"><span>Project scope</span><span>Option</span><span>Amount</span></div>${prices.map(([label, value], index) => `<div class="document-table-row"><span>${index === 0 ? esc(r.description || '') : ''}</span><span>${esc(label)}</span><strong>${money(value)}</strong></div>`).join('')}</section>${documentFooter(
+  return `<article class="detail-card pdf-document invoice-document quote-document">${projectDocumentHeader('PROJECT QUOTATION', r.project_number, r, r.quote_date)}${quoteSizesTable(r)}${itemsPriced(r.quote_sizes) ? `<section class="document-table scope-only"><div class="document-table-head"><span>Project scope</span></div><div class="document-table-row"><span>${esc(r.description || '')}</span></div></section>` : `<section class="document-table"><div class="document-table-head"><span>Project scope</span><span>Option</span><span>Amount</span></div>${prices.map(([label, value], index) => `<div class="document-table-row"><span>${index === 0 ? esc(r.description || '') : ''}</span><span>${esc(label)}</span><strong>${money(value)}</strong></div>`).join('')}</section>`}${documentFooter(
     [
       ['Project period', [date(r.start_date), date(r.expected_end_date)].filter(Boolean).join(' — ')],
       ['Number of days', r.days_to_complete ?? ''],
@@ -2727,7 +2838,7 @@ function invoiceDocument(r) {
         (change.entry_type === 'scope_decrease' ? -1 : 1) * Number(change.amount),
       ]),
     ];
-  return `<article class="detail-card pdf-document invoice-document project-invoice-document">${projectDocumentHeader('PROJECT INVOICE', r.invoice_number, job, r.invoice_date)}${quoteSizesTable(job)}<section class="document-table"><div class="document-table-head"><span>Type</span><span>Project scope</span><span>Amount</span></div>${lines.map(([type, scope, amount]) => `<div class="document-table-row"><span>${esc(type)}</span><span>${esc(scope || '')}</span><strong class="${amount < 0 ? 'negative' : ''}">${amount < 0 ? '− ' : ''}${money(Math.abs(amount))}</strong></div>`).join('')}<div class="document-total"><span>Invoice total</span><strong>${money(metric.revised)}</strong></div>${paymentRows({ total: metric.revised, balance: projectBalance(job), previous: metric.openingReceivable }).map(([label, value, name]) => `<div class="document-total ${name}"><div>${label}</div><strong>${value}</strong></div>`).join('')}</section>${documentFooter(
+  return `<article class="detail-card pdf-document invoice-document project-invoice-document">${projectDocumentHeader('PROJECT INVOICE', r.invoice_number, job, r.invoice_date)}${quoteSizesTable(job, itemsTotal(job.quote_sizes) === metric.original)}<section class="document-table"><div class="document-table-head"><span>Type</span><span>Project scope</span><span>Amount</span></div>${lines.map(([type, scope, amount]) => `<div class="document-table-row"><span>${esc(type)}</span><span>${esc(scope || '')}</span><strong class="${amount < 0 ? 'negative' : ''}">${amount < 0 ? '− ' : ''}${money(Math.abs(amount))}</strong></div>`).join('')}<div class="document-total"><span>Invoice total</span><strong>${money(metric.revised)}</strong></div>${paymentRows({ total: metric.revised, balance: projectBalance(job), previous: metric.openingReceivable }).map(([label, value, name]) => `<div class="document-total ${name}"><div>${label}</div><strong>${value}</strong></div>`).join('')}</section>${documentFooter(
     [
       ['Payment terms', job.payment_terms],
       ['Other details', job.notes],
@@ -3135,7 +3246,7 @@ function viewPurchase(id) {
       kicker: 'PURCHASE DETAILS',
       html: purchaseDocument(r),
       actions: '<button class="button primary block" data-detail-download>Download purchase PDF</button>',
-      editable: false,
+      editable: vouchersReady(),
       deletable: false,
       documentName: `purchase-${r.bill_number}`,
     });
@@ -3164,7 +3275,7 @@ function viewPurchasePayment(id) {
         true,
       ),
       actions: '<button class="button primary block" data-detail-download>Download payment PDF</button>',
-      editable: false,
+      editable: vouchersReady(),
       deletable: false,
       documentName: `purchase-payment-${r.payment_number}`,
     });
@@ -3212,7 +3323,7 @@ function viewBankTransferEntry(id) {
           ['Details', r.description],
         ],
       ),
-      editable: false,
+      editable: vouchersReady(),
       deletable: false,
     });
 }
@@ -3367,9 +3478,9 @@ function openApproval(id) {
   const r = project(id),
     choices = [];
   if (Number(r.price_with_material) > 0)
-    choices.push(['with_material', 'With material', r.price_with_material]);
+    choices.push(['with_material', itemsPriced(r.quote_sizes) ? 'Quote total' : 'With material', r.price_with_material]);
   if (Number(r.price_without_material) > 0)
-    choices.push(['without_material', 'Without material', r.price_without_material]);
+    choices.push(['without_material', itemsPriced(r.quote_sizes) ? 'Quote total' : 'Without material', r.price_without_material]);
   if (!choices.length) {
     toast('Add a quotation amount before approval.');
     return;
@@ -3495,18 +3606,24 @@ $('#quoteForm').addEventListener('submit', async (e) => {
     toast('Select an active project from the suggestions.');
     return;
   }
-  const withMaterial = $('#quoteWithMaterial').value === '' ? null : Number($('#quoteWithMaterial').value),
-    withoutMaterial =
-      $('#quoteWithoutMaterial').value === '' ? null : Number($('#quoteWithoutMaterial').value);
-  if (!(withMaterial > 0) && !(withoutMaterial > 0)) {
-    toast('Enter at least one quotation amount.');
-    return;
-  }
   let sizes;
   try {
     sizes = readQuoteSizes();
   } catch (error) {
     toast(error.message);
+    return;
+  }
+  // With priced items the grand total is the quote price. It is kept as "with material" when any
+  // item includes material; an approved quote stays on the price that was accepted.
+  const priced = itemsPriced(sizes),
+    approved = selected.status === 'Approved',
+    total = itemsTotal(sizes),
+    asWith = approved ? selected.contract_type !== 'without_material' : sizes.some((item) => item.with_material),
+    typed = (field) => ($(field).value === '' ? null : Number($(field).value)),
+    withMaterial = priced ? (asWith ? total : null) : typed('#quoteWithMaterial'),
+    withoutMaterial = priced ? (asWith ? null : total) : typed('#quoteWithoutMaterial');
+  if (!(withMaterial > 0) && !(withoutMaterial > 0)) {
+    toast('Enter at least one quotation amount.');
     return;
   }
   const row = {
@@ -3516,7 +3633,7 @@ $('#quoteForm').addEventListener('submit', async (e) => {
       start_date: $('#quoteStart').value || null,
       expected_end_date: $('#quoteEnd').value || null,
       days_to_complete: $('#quoteDays').value === '' ? null : Number($('#quoteDays').value),
-      pricing_mode: $('#quoteShowBoth').checked
+      pricing_mode: !priced && $('#quoteShowBoth').checked
         ? 'both'
         : withMaterial > 0
           ? 'with_material'
@@ -5330,7 +5447,11 @@ $('#orderInvoiceLines').addEventListener('change', (e) => {
   }
 });
 $('#addQuoteSize').addEventListener('click', () => addQuoteSize());
-$('#quoteSizes').addEventListener('click', (e) => e.target.closest('[data-remove-size]')?.closest('.size-line').remove());
+$('#quoteSizes').addEventListener('click', (e) => {
+  e.target.closest('[data-remove-size]')?.closest('.size-line').remove();
+  recalcQuoteItems();
+});
+$('#quoteSizes').addEventListener('input', recalcQuoteItems);
 $$('[data-attachments]').forEach((wrap) => {
   const kind = wrap.dataset.attachments,
     picker = $('input[type="file"]', wrap);
@@ -6493,6 +6614,172 @@ openPurchase = function (mode = 'credit') {
   $('#cashPurchaseSupplierNameLabel').classList.toggle('hidden', !cash);
   $('#cashPurchaseSupplierName').required = cash;
 };
+// ---------- Editing purchases, supplier payments and bank entries ----------
+const selectWith = (selector, rows, label, placeholder, current) => {
+  const list = [...new Map([...rows, current].filter(Boolean).map((row) => [row.id, row])).values()];
+  $(selector).innerHTML = options(list, label, placeholder);
+  $(selector).value = current?.id || '';
+};
+const cashPayment = (bill) =>
+  supplier(bill?.supplier_id)?.name === 'Cash Purchase Supplier'
+    ? state.payments.find((row) => row.purchase_bill_id === bill.id)
+    : null;
+const accountName = (row) => `${row.name}${row.bank_name ? ` - ${row.bank_name}` : ''}`;
+function openPurchaseEdit(id) {
+  const bill = purchaseBill(id);
+  if (!bill) return;
+  const payment = cashPayment(bill);
+  openPurchase(payment ? 'cash' : 'credit');
+  $('#purchaseForm').dataset.editId = id;
+  $('#purchaseSheetTitle').textContent = payment ? 'Edit cash purchase' : 'Edit purchase';
+  $('#purchaseDate').value = bill.bill_date;
+  $('#purchaseDiscount').value = Number(bill.discount) ? numberInputValue(bill.discount) : '';
+  $('#purchaseDetails').value = bill.notes || '';
+  $('#purchaseDetailsWrap').classList.toggle('hidden', !bill.notes);
+  $('[data-toggle-details="purchaseDetailsWrap"]').setAttribute('aria-expanded', String(Boolean(bill.notes)));
+  selectWith(
+    '#purchaseSupplier',
+    payment ? [] : state.suppliers.filter((row) => row.name !== 'Cash Purchase Supplier'),
+    (row) => `${row.name}${row.company_name ? ` - ${row.company_name}` : ''}`,
+    'Select supplier',
+    supplier(bill.supplier_id) || { id: bill.supplier_id, name: 'Supplier' },
+  );
+  if (payment) {
+    selectWith(
+      '#cashPurchaseAccount',
+      state.paymentAccounts,
+      accountName,
+      'Select cash / bank account',
+      account(payment.from_account_id) || { id: payment.from_account_id, name: 'Account' },
+    );
+    $('#cashPurchaseSupplierName').value = bill.cash_supplier_name || '';
+    $('#cashPurchaseSupplierName').required = false; // older entries may not have one
+  }
+  $('#purchaseLines').innerHTML = '';
+  purchaseLines(id).forEach((line) => {
+    addPurchaseLine(line);
+    const select = $$('[data-purchase-line-material]', $('#purchaseLines')).at(-1);
+    if (select.value !== line.material_id) {
+      // A material removed from the list later still belongs to this purchase.
+      select.add(new Option('Material', line.material_id, true, true));
+    }
+  });
+  recalcPurchase();
+  openVoucherAttachments('purchaseForm');
+}
+function openPurchasePaymentEdit(id) {
+  const payment = byId(state.payments, id);
+  if (!payment) return;
+  const bill = purchaseBill(payment.purchase_bill_id);
+  if (cashPayment(bill)) return openPurchaseEdit(bill.id); // its amount comes from the purchase
+  const form = $('#purchasePaymentForm');
+  form.reset();
+  form.dataset.editId = id;
+  $('#purchasePaymentSheet .sheet-head h2').textContent = 'Edit purchase payment';
+  $('#purchasePaymentDate').value = payment.payment_date;
+  selectWith(
+    '#purchasePaymentSupplier',
+    bill ? [] : state.suppliers.filter((row) => supplierBalance(row.id) > 0.005 && row.name !== 'Cash Purchase Supplier'),
+    (row) => `${row.name}${row.company_name ? ` - ${row.company_name}` : ''}`,
+    'Select supplier',
+    supplier(payment.supplier_id) || { id: payment.supplier_id, name: 'Supplier' },
+  );
+  selectWith(
+    '#purchasePaymentAccount',
+    state.paymentAccounts,
+    accountName,
+    'Select bank / cash account',
+    account(payment.from_account_id) || { id: payment.from_account_id, name: 'Account' },
+  );
+  $('#purchasePaymentAmount').value = numberInputValue(payment.amount);
+  $('#purchasePaymentDetails').value = payment.description || '';
+  updatePurchasePaymentDue();
+  openSheet('#purchasePaymentSheet');
+}
+function openBankTransferEdit(id) {
+  const payment = byId(state.payments, id),
+    from = account(payment?.from_account_id),
+    to = account(payment?.to_account_id);
+  if (!from || !to) {
+    toast('An account of this entry was removed, so it cannot be edited.');
+    return;
+  }
+  openBankingTransfer(to.account_type === 'Cash' ? 'withdraw' : from.account_type === 'Cash' ? 'deposit' : 'bank', payment);
+}
+// Called by openBankingTransfer just before the form appears.
+function fillBankTransferEdit(mode, payment) {
+  $('#bankTransferForm').dataset.editId = payment.id;
+  $('#bankTransferSheetTitle').textContent = { withdraw: 'Edit cash withdrawal', deposit: 'Edit cash deposit', bank: 'Edit bank transfer' }[mode];
+  $('#bankTransferDate').value = payment.payment_date;
+  [['#bankTransferFrom', payment.from_account_id], ['#bankTransferTo', payment.to_account_id]].forEach(([field, id]) => {
+    $(field).value = id;
+    if ($(field).value !== id) $(field).add(new Option(accountName(account(id)), id, true, true));
+  });
+  $('#bankTransferAmount').value = numberInputValue(payment.amount);
+  $('#bankTransferDetails').value = payment.description || '';
+}
+async function saveVoucherEdit(form, submitter) {
+  const id = form.dataset.editId;
+  let name, payload, view, message;
+  if (form.id === 'purchaseForm') {
+    const items = readPurchaseLines(),
+      discount = Number($('#purchaseDiscount').value || 0),
+      subtotal = items.reduce((sum, line) => sum + lineAmount(line.quantity, line.unit_cost), 0);
+    if (!items.length || items.some((line) => !line.material_id || !(line.quantity > 0) || !(line.unit_cost > 0)))
+      return toast('Complete every material and amount.');
+    if (discount < 0 || discount >= subtotal) return toast('Discount must be between zero and the subtotal.');
+    const cash = $('#purchaseMode').value === 'cash';
+    name = 'update_purchase_bill';
+    payload = {
+      p_bill_id: id,
+      p_supplier_id: $('#purchaseSupplier').value,
+      p_bill_date: $('#purchaseDate').value,
+      p_notes: $('#purchaseDetails').value.trim() || null,
+      p_discount: discount,
+      p_items: items,
+      p_from_account_id: cash ? $('#cashPurchaseAccount').value : null,
+      p_cash_supplier_name: cash ? $('#cashPurchaseSupplierName').value.trim() || null : null,
+    };
+    view = viewPurchase;
+    message = 'Purchase updated.';
+  } else if (form.id === 'purchasePaymentForm') {
+    name = 'update_supplier_payment';
+    payload = {
+      p_payment_id: id,
+      p_supplier_id: $('#purchasePaymentSupplier').value,
+      p_payment_date: $('#purchasePaymentDate').value,
+      p_from_account_id: $('#purchasePaymentAccount').value,
+      p_amount: Number($('#purchasePaymentAmount').value),
+      p_description: $('#purchasePaymentDetails').value.trim() || null,
+    };
+    view = viewPurchasePayment;
+    message = 'Supplier payment updated.';
+  } else {
+    const from = $('#bankTransferFrom').value,
+      to = $('#bankTransferTo').value;
+    if (from === to) return toast('Source and destination accounts must be different.');
+    name = 'update_bank_transfer';
+    payload = {
+      p_payment_id: id,
+      p_payment_date: $('#bankTransferDate').value,
+      p_from_account_id: from,
+      p_to_account_id: to,
+      p_amount: Number($('#bankTransferAmount').value),
+      p_description: $('#bankTransferDetails').value.trim(),
+    };
+    view = viewBankTransferEntry;
+    message = 'Bank entry updated.';
+  }
+  await working('Saving changes…', submitter, async () => {
+    await store.rpc(name, payload);
+    await store.load();
+    store.persist();
+    closeSheets();
+    render();
+    view(id);
+    toast(message);
+  });
+}
 $('#purchaseMaterialTracking').addEventListener('change', () =>
   $('#purchaseMaterialOpeningRateLabel').classList.toggle(
     'hidden',
@@ -6516,6 +6803,9 @@ document.addEventListener(
         'labourWage',
         'bankingExpense',
         'partnerDrawing',
+        'purchase',
+        'purchasePayment',
+        'bankTransferEntry',
       ].includes(state.detail?.type)
     ) {
       event.preventDefault();
@@ -6532,6 +6822,9 @@ document.addEventListener(
         labourWage: () => openPayWages('', id),
         bankingExpense: () => openBankingExpense(id),
         partnerDrawing: () => openPartnerDrawing(id),
+        purchase: () => openPurchaseEdit(id),
+        purchasePayment: () => openPurchasePaymentEdit(id),
+        bankTransferEntry: () => openBankTransferEdit(id),
       })[type]();
       return;
     }
@@ -6555,6 +6848,14 @@ document.addEventListener(
   'submit',
   async (event) => {
     const form = event.target;
+    if (['purchaseForm', 'purchasePaymentForm', 'bankTransferForm'].includes(form.id) && form.dataset.editId) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      try {
+        await saveVoucherEdit(form, event.submitter);
+      } catch {} // working() already showed the error; the form stays open
+      return;
+    }
     if (
       ![
         'labourAssignmentForm',
